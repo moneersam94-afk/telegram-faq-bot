@@ -58,7 +58,7 @@ class Groups:
                 params["reply_markup"] = markup
             try:
                 self.app.api.call("sendMessage", **params)
-            except TelegramError:
+            except (TelegramError, OSError):
                 pass
 
     # ---------------------------------------------------------- registration

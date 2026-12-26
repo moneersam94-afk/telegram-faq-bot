@@ -1,7 +1,8 @@
 """حفظ بيانات البوت (مشتركو المنبه وإعداداتهم) بشكل دائم.
 
 خوادم Render المجانية تمسح الملفات عند كل نشر أو إعادة تشغيل، لذلك تُحفظ البيانات
-كملف JSON مثبّت في محادثة على تلجرام نفسه (محادثة المدير مع البوت أو قناة خاصة).
+كملف JSON مثبّت في محادثة على تلجرام نفسه (قناة خاصة بالبوت وحده، أو محادثة المدير معه).
+مكان الملف يُعرف من آخر رسالة مثبتة، لذلك يجب ألا يثبّت أحد رسالة أخرى هناك.
 بدون محادثة تخزين تُحفظ في ملف محلي (مناسب للتجربة فقط).
 """
 
@@ -21,9 +22,12 @@ SECTIONS = ("subs", "users", "fired", "groups")
 
 
 class Store:
-    def __init__(self, api=None, chat_id=None, local_path=None):
+    def __init__(self, api=None, chat_id=None, local_path=None, fallback_chat_id=None,
+                 on_missing=None):
         self.api = api
         self.chat_id = chat_id
+        self.fallback_chat_id = fallback_chat_id  # المكان القديم، يُقرأ إذا لم يوجد ملف في chat_id
+        self.on_missing = on_missing  # on_missing(found_in_fallback): لم نجد الملف في مكانه
         self.local_path = Path(local_path) if local_path else None
         self.lock = threading.RLock()
         self._write_lock = threading.Lock()
@@ -45,25 +49,43 @@ class Store:
         except Exception as e:
             print("storage: load failed:", e, flush=True)
             return False
+        self.merge(loaded)  # ما تغيّر قبل اكتمال التحميل له الأولوية
+        self.ready = True
+        if self.remote and not self._msg_id:
+            self.mark_dirty()  # لننشئ الملف في مكانه الصحيح
+            print(f"storage: file not pinned in {self.chat_id}, "
+                  f"{'using the fallback copy' if loaded else 'starting EMPTY'}", flush=True)
+            if self.on_missing:
+                self.on_missing(bool(loaded))
+        return True
+
+    def merge(self, loaded: dict) -> dict[str, int]:
+        """يضيف الناقص فقط ولا يمسّ الموجود. يرجع عدد ما أُضيف في كل قسم."""
+        added = {}
         with self.lock:
             for k in SECTIONS:
-                merged = dict(loaded.get(k) or {})
-                merged.update(self.data[k])  # تغييرات حدثت قبل اكتمال التحميل
-                self.data[k] = merged
-            self.ready = True
-        return True
+                old = loaded.get(k) or {}
+                added[k] = len(old.keys() - self.data[k].keys())
+                self.data[k] = {**old, **self.data[k]}
+        return added
+
+    def read_file(self, file_id: str) -> dict:
+        info = self.api.call("getFile", file_id=file_id)
+        return json.loads(self.api.download(info["file_path"]).decode("utf-8"))
 
     def _read(self):
         if self.remote:
-            chat = self.api.call("getChat", chat_id=self.chat_id)
-            pinned = chat.get("pinned_message") or {}
-            doc = pinned.get("document") or {}
-            if doc.get("file_name") != FILE_NAME:
-                return None  # أول تشغيل: لا توجد نسخة بعد
-            info = self.api.call("getFile", file_id=doc["file_id"])
-            data = json.loads(self.api.download(info["file_path"]).decode("utf-8"))
-            self._msg_id, self._pinned = pinned["message_id"], True
-            return data
+            for chat_id in (self.chat_id, self.fallback_chat_id):
+                if not chat_id:
+                    continue
+                pinned = self.api.call("getChat", chat_id=chat_id).get("pinned_message") or {}
+                doc = pinned.get("document") or {}
+                if doc.get("file_name") == FILE_NAME:
+                    data = self.read_file(doc["file_id"])
+                    if chat_id == self.chat_id:
+                        self._msg_id, self._pinned = pinned["message_id"], True
+                    return data
+            return None
         if self.local_path and self.local_path.exists():
             return json.loads(self.local_path.read_text(encoding="utf-8"))
         return None

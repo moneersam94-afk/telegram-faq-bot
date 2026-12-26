@@ -36,6 +36,7 @@ class FakeAPI:
         self.calls = []
         self.fail = {}  # method -> function(params) قد ترفع خطأ
         self.chat = {}
+        self.chats = {}  # chat_id -> getChat، وغيرها يرجع self.chat
         self.blob = b""
         self._id = 100
 
@@ -44,7 +45,7 @@ class FakeAPI:
         if method in self.fail:
             self.fail[method](params)
         if method == "getChat":
-            return self.chat
+            return self.chats.get(params["chat_id"], self.chat)
         if method == "getFile":
             return {"file_path": "docs/1.json"}
         if method == "getChatMember":
@@ -435,6 +436,31 @@ class TestStorage(unittest.TestCase):
         store2.load()
         self.assertEqual(set(store2.subs()), {42, 43})
 
+    def test_moves_to_channel_and_warns_when_file_is_missing(self):
+        api, notes = FakeAPI(), []
+        api.blob = json.dumps({"subs": {"42": {"on": True}}, "groups": {"-5": {"title": "g"}}}).encode()
+        ours = {"pinned_message": {"message_id": 7, "document": {
+            "file_name": FILE_NAME, "file_id": "F1"}}}
+        api.chats = {ADMIN: ours}  # الملف في المكان القديم فقط
+
+        def new():
+            return Store(api=api, chat_id=-100, fallback_chat_id=ADMIN, on_missing=notes.append)
+        store = new()
+        store.load()
+        store.flush()
+        self.assertEqual((set(store.subs()), set(store.groups())), ({42}, {-5}))
+        self.assertEqual(api.last("sendDocument")["chat_id"], -100)
+        self.assertEqual(api.last("pinChatMessage")["chat_id"], -100)
+        self.assertEqual(notes, [True])
+
+        api.chats = {-100: ours, ADMIN: {}}  # بعد النقل: يُقرأ من القناة بدون تنبيه
+        new().load()
+        self.assertEqual(notes, [True])
+
+        api.chats = {-100: {"pinned_message": {"message_id": 9, "text": "رسالة أخرى"}}}
+        new().load()  # لا ملف في أي مكان: تنبيه بدل البدء فارغًا بصمت
+        self.assertEqual(notes, [True, False])
+
     def test_no_save_when_load_failed(self):
         api = FakeAPI()
 
@@ -469,6 +495,26 @@ class TestAdmin(unittest.TestCase):
         self.assertIn("https://t.me/c/555/9", self.app.api.last("sendMessage")["text"])
         handle_update(msg(video={"file_id": "X"}), self.app)  # غير المدير
         self.assertIn("النصية", self.app.api.last("sendMessage")["text"])
+
+    def test_restore_adds_missing_only(self):
+        store, api = self.app.store, self.app.api
+        store.set_sub(42, {"on": False})
+        api.blob = json.dumps({"subs": {"42": {"on": True}, "43": {"on": True}},
+                               "groups": {"-5": {"title": "g"}}, "users": {"43": 1}}).encode()
+        doc = {"file_name": FILE_NAME, "file_id": "F"}
+        store.api = api
+        handle_update(msg(document=doc), self.app)  # غير المدير لا يقدر
+        self.assertIsNone(store.get_sub(43))
+        handle_update(msg(uid=ADMIN, document=doc), self.app)
+        self.assertEqual(store.get_sub(42), {"on": False})  # الموجود لم يتغير
+        self.assertEqual(store.get_sub(43), {"on": True})
+        self.assertIn("القروبات: 1", api.last("sendMessage")["text"])
+
+        for bad in (b"not json", b"[]", b'{"subs": {"x": {}}}', b'{"groups": {"-9": 5}}'):
+            api.blob = bad
+            handle_update(msg(uid=ADMIN, document=doc), self.app)
+            self.assertIn("لم أستطع", api.last("sendMessage")["text"])
+        self.assertEqual(set(store.groups()), {-5})
 
     def test_broadcast(self):
         handle_update(msg("مرحبا"), self.app)  # مستخدم 42

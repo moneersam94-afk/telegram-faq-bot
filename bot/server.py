@@ -7,7 +7,7 @@
 متغيرات البيئة:
 - TELEGRAM_BOT_TOKEN  (إجباري) التوكن من BotFather.
 - ADMIN_IDS           معرفات المدراء مفصولة بفواصل (اعرف معرّفك بالأمر /myid).
-- STORAGE_CHAT_ID     (اختياري) محادثة حفظ البيانات. الافتراضي: محادثة أول مدير مع البوت.
+- STORAGE_CHAT_ID     قناة خاصة بالبوت وحده لحفظ البيانات. الافتراضي: محادثة أول مدير مع البوت.
 - KEEP_AWAKE_MINUTES  مدة زيارة السيرفر لنفسه حتى لا ينام (الافتراضي 10، و0 للإيقاف).
 """
 
@@ -38,8 +38,21 @@ ADMINS = [int(x) for x in re.split(r"[,\s]+", os.environ.get("ADMIN_IDS", ""))
           if x.lstrip("-").isdigit()]
 _storage = os.environ.get("STORAGE_CHAT_ID", "").strip() or (str(ADMINS[0]) if ADMINS else "")
 STORAGE_CHAT = int(_storage) if _storage.lstrip("-").isdigit() else (_storage or None)
+
+
+def _storage_missing(found_in_fallback: bool) -> None:
+    APP.groups.notify_admins(
+        "ℹ️ لم أجد ملف بياناتي في قناة التخزين، فاستخدمت النسخة المثبتة في محادثتنا "
+        "ونقلتها إلى القناة." if found_in_fallback else
+        "⚠️ اشتغلت ولم أجد بياناتي (المشتركون والقروبات)، فبدأت بقائمة فارغة.\n\n"
+        "لاسترجاعها أرسل لي هنا آخر ملف wealth_bot_state.json، "
+        "وسأضيف الناقص بدون حذف الموجود.")
+
+
 STORE = Store(api=API if STORAGE_CHAT else None, chat_id=STORAGE_CHAT,
-              local_path=os.environ.get("STATE_FILE", "state.json"))
+              local_path=os.environ.get("STATE_FILE", "state.json"),
+              fallback_chat_id=ADMINS[0] if ADMINS and ADMINS[0] != STORAGE_CHAT else None,
+              on_missing=_storage_missing)
 APP = App(API, CONTENT, STORE, ADMINS) if API else None
 
 COMMANDS = [
@@ -157,6 +170,9 @@ def main() -> None:
         print(f"storage: {'telegram chat' if STORE.remote else 'local file'}, "
               f"{'ready' if STORE.ready else 'NOT ready, retrying in background'}, "
               f"subscribers: {len(STORE.subs())}", flush=True)
+        if not STORE.ready:
+            APP.groups.notify_admins("⚠️ لم أستطع قراءة بيانات البوت، فالتنبيهات متوقفة. "
+                                     "أعيد المحاولة كل 30 ثانية. تأكد أنني مشرف في قناة التخزين.")
         threading.Thread(target=STORE.run_saver, daemon=True).start()
         threading.Thread(target=APP.alarm.run_forever, daemon=True).start()
         signal.signal(signal.SIGTERM, _shutdown)

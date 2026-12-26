@@ -10,6 +10,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+from bot.storage import FILE_NAME
 from bot.telegram import TelegramError, send_many
 from bot.ui import Reply, btn, kb
 
@@ -49,6 +50,9 @@ def on_media(ctx, msg: dict) -> bool:
                  f"{channel_post_link(chat, origin['message_id'])}\n\n"
                  "⚠️ يجب أن يكون البوت مشرفًا في القناة حتى يقدر ينسخ المنشور.")
         return True
+    if (msg.get("document") or {}).get("file_name") == FILE_NAME:
+        ctx.send(restore_state(ctx.app.store, msg["document"]["file_id"]))
+        return True
     for kind in MEDIA_KINDS:
         if kind in msg:
             obj = msg[kind][-1] if kind == "photo" else msg[kind]
@@ -57,6 +61,26 @@ def on_media(ctx, msg: dict) -> bool:
             ctx.send(ref)
             return True
     return False
+
+
+def restore_state(store, file_id: str) -> str:
+    """يسترجع نسخة بيانات أرسلها المدير: يضيف الناقص ولا يمسّ الموجود."""
+    if not store.ready:
+        return "⏳ لم أكمل تحميل البيانات الحالية بعد. أعد إرسال الملف بعد دقيقة."
+    try:
+        data = store.read_file(file_id)
+        # ملف تالف يجب ألا يصل للتخزين: المعرفات أرقام، والمشترك والقروب سجلات
+        clean = {k: {str(int(i)): dict(v) for i, v in (data.get(k) or {}).items()}
+                 for k in ("subs", "groups")}
+        clean["users"] = {str(int(i)): v for i, v in (data.get("users") or {}).items()}
+    except (TelegramError, OSError, ValueError, TypeError, AttributeError) as e:
+        print("restore failed:", type(e).__name__, flush=True)
+        return "❌ لم أستطع قراءة هذا الملف، ولم يتغير شيء."
+    added = store.merge(clean)
+    store.mark_dirty()
+    return (f"✅ استرجعت من الملف ما كان ناقصًا:\n💬 القروبات: {added['groups']}\n"
+            f"⏰ مسجلون في المنبه: {added['subs']}\n👥 المستخدمون: {added['users']}\n\n"
+            "البيانات الحالية لم تتغير.")
 
 
 def stats_text(app) -> str:
