@@ -219,5 +219,17 @@
       "👋 يا هلا ومرحبا فيكم يا {name}! أهلًا بكم بقروب {group} 🌷\nولأي استفسار اضغطوا الزر 👇",
       "✨ نورتونا يا {name}! أهلًا وسهلًا فيكم بقروب {group} 🎉\nولأي استفسار اضغطوا الزر 👇"
     ]
+  },
+  "activity": {
+    "group": "WealthExcelWORLDCommunity",
+    "keep_days": 90,
+    "min_words": 3,
+    "cooldown_seconds": 60,
+    "message_cap": 20,
+    "photo_points": 5,
+    "active_messages": 5,
+    "active_points": 5,
+    "streak_days": 7,
+    "streak_points": 15
   }
 }

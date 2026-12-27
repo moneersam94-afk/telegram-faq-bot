@@ -59,7 +59,7 @@ def main() -> None:
                 except Exception as e:
                     print("خطأ أثناء الرد:", e)
         except KeyboardInterrupt:
-            store.flush()
+            store.flush(final=True)
             print("\nتم الإيقاف.")
             return
         except (TelegramError, OSError) as e:

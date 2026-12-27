@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from bot.storage import FILE_NAME
 from bot.telegram import TelegramError, send_many
@@ -18,6 +18,7 @@ HELP = """👑 أوامر المدير
 
 /stats  إحصائيات المستخدمين والمشتركين والقروبات
 /groups  إدارة القروبات وتنبيهاتها
+/top  أكثر الأعضاء تفاعلًا ونقاطهم لأي مدة تحددها
 /broadcast  ردّ بهذا الأمر على أي رسالة (نص، صورة، فيديو) لإرسالها جماعيًا
 /send @username  مراسلة مستخدم معيّن (أو بمعرّفه الرقمي)
 /user اسم  البحث عن مستخدم بالاسم أو اليوزر
@@ -73,7 +74,13 @@ def restore_state(store, file_id: str) -> str:
         clean = {k: {str(int(i)): dict(v) for i, v in (data.get(k) or {}).items()}
                  for k in ("subs", "groups")}
         clean["users"] = {str(int(i)): v for i, v in (data.get("users") or {}).items()}
-    except (TelegramError, OSError, ValueError, TypeError, AttributeError) as e:
+        clean["members"] = {str(int(i)): {"n": str(v["n"]), "u": str(v["u"])}
+                            for i, v in (data.get("members") or {}).items()}
+        clean["activity"] = {date.fromisoformat(d).isoformat():
+                             {str(int(i)): [int(a), int(b), int(c), int(e)]
+                              for i, (a, b, c, e) in rows.items()}
+                             for d, rows in (data.get("activity") or {}).items()}
+    except (TelegramError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         print("restore failed:", type(e).__name__, flush=True)
         return "❌ لم أستطع قراءة هذا الملف، ولم يتغير شيء."
     added = store.merge(clean)
@@ -175,6 +182,8 @@ def on_command(ctx, cmd: str, arg: str, msg: dict):
         return Reply(HELP)
     if cmd == "/stats":
         return Reply(stats_text(app))
+    if cmd == "/top":
+        return app.activity.menu()
     if cmd == "/groups":
         return app.groups.menu()
     if cmd == "/testalarm":

@@ -156,7 +156,7 @@ def keep_awake(interval: int) -> None:
 
 def _shutdown(signum, frame):
     print("shutting down, saving state…", flush=True)
-    STORE.flush()
+    STORE.flush(final=True)
     os._exit(0)
 
 

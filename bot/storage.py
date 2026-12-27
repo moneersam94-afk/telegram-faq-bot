@@ -18,7 +18,9 @@ from bot.telegram import TelegramError
 FILE_NAME = "wealth_bot_state.json"
 CAPTION = ("🗄 نسخة بيانات البوت (مشتركو المنبه وإعداداتهم).\n"
            "تتحدث تلقائيًا. لا تحذف هذه الرسالة ولا تلغِ تثبيتها.")
-SECTIONS = ("subs", "users", "fired", "groups")
+SECTIONS = ("subs", "users", "fired", "groups", "activity", "members")
+# shortcut: عدّاد التفاعل يعيد رفع الملف كاملًا كل 5 دقائق، انقله لملف منفصل إذا تجاوز الملف 1MB
+LAZY_SECONDS = 300
 
 
 class Store:
@@ -34,6 +36,7 @@ class Store:
         self.data = {k: {} for k in SECTIONS}
         self.ready = False  # لا نحفظ شيئًا قبل نجاح التحميل حتى لا نمسح البيانات القديمة
         self._dirty = False
+        self._lazy_since = None  # تغيير غير عاجل ينتظر الحفظ منذ هذا الوقت
         self._msg_id = None
         self._pinned = False
 
@@ -94,14 +97,20 @@ class Store:
         with self.lock:
             self._dirty = True
 
-    def flush(self) -> bool:
+    def mark_lazy(self):
+        """تغيير كثير التكرار (عدّاد الرسائل): يُحفظ خلال LAZY_SECONDS بدل 10 ثوانٍ."""
+        with self.lock:
+            self._lazy_since = self._lazy_since or time.time()
+
+    def flush(self, final: bool = False) -> bool:
         with self._write_lock:
             with self.lock:
-                if not self.ready or not self._dirty:
+                lazy = self._lazy_since and (final or time.time() - self._lazy_since >= LAZY_SECONDS)
+                if not self.ready or not (self._dirty or lazy):
                     return True
                 payload = json.dumps(self.data, ensure_ascii=False,
                                      separators=(",", ":")).encode("utf-8")
-                self._dirty = False
+                self._dirty, self._lazy_since = False, None
             try:
                 self._write(payload)
                 return True

@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 
 from bot import admin
+from bot.activity import Activity
 from bot.alarm import Alarm
 from bot.groups import GROUP_TYPES, Groups
 from bot.storage import Store
@@ -27,7 +28,8 @@ ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member", "chat_member"]
 def load_content(path: Path = CONTENT_PATH) -> dict:
     with open(path, encoding="utf-8") as f:
         c = json.load(f)
-    for key in ("welcome", "prompt", "fallback", "explanations", "faq", "report", "alarm"):
+    for key in ("welcome", "prompt", "fallback", "explanations", "faq", "report", "alarm",
+                "activity"):
         if key not in c:
             raise ValueError(f"content.json: الحقل '{key}' مفقود")
     for key in ("explanations", "faq", "report"):
@@ -71,6 +73,7 @@ class App:
         self.pending: dict = {}  # عمليات تنتظر رسالة: مدير يراسل مستخدمًا، أو مستخدم يرد
         self.alarm = Alarm(self)
         self.groups = Groups(self)
+        self.activity = Activity(self)
 
 
 # ------------------------------------------------------- Arabic text matching
@@ -357,6 +360,7 @@ def handle_update(update: dict, app: App) -> None:
             _on_message(msg, app)  # يرد على الأسئلة في المحادثات الخاصة فقط
         elif chat_type in GROUP_TYPES:
             app.groups.on_group_message(msg)
+            app.activity.record(msg)
 
 
 def _on_message(msg: dict, app: App) -> None:
@@ -377,6 +381,8 @@ def _on_message(msg: dict, app: App) -> None:
             app.pending.pop(ctx.chat_id, None)
             if state["act"] == "send" and ctx.is_admin:
                 admin.confirm_send(ctx, msg, state["to"])
+            elif state["act"] == "range" and ctx.is_admin:
+                app.activity.on_range(ctx, text)
             elif state["act"] == "reply":
                 admin.forward_reply(ctx, msg)
             return
@@ -459,6 +465,8 @@ def _route(ctx: Ctx, data: str) -> Reply:
         return report_menu(c)
     if data == "acc" and c.get("accounts"):
         return accounts_reply(c)
+    if head == "tp":
+        return ctx.app.activity.on_callback(ctx, parts)
     if head == "gr":
         return ctx.app.groups.on_callback(ctx, parts)
     if data == "rp":  # المستخدم يريد الرد على رسالة الإدارة

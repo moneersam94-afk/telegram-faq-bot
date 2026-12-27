@@ -5,12 +5,13 @@ import json
 import sys
 import time
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import bot.telegram  # noqa: E402
+from bot.activity import parse_range  # noqa: E402
 from bot.core import (App, handle_update, load_content, media_call, normalize,  # noqa: E402
                       search, tokens)
 from bot.storage import FILE_NAME, Store  # noqa: E402
@@ -48,6 +49,8 @@ class FakeAPI:
             return self.chats.get(params["chat_id"], self.chat)
         if method == "getFile":
             return {"file_path": "docs/1.json"}
+        if method == "getChatAdministrators":
+            return [{"user": {"id": 900}}]
         if method == "getChatMember":
             return {"status": "administrator", "can_pin_messages": True,
                     "can_delete_messages": True}
@@ -727,6 +730,137 @@ class TestWelcome(unittest.TestCase):
         self.assertFalse(self.app.store.get_group(GROUP)["welcome"])
         handle_update(self.joined((79, "علي")), self.app)
         self.assertEqual(self.welcomes(), [])
+
+
+class TestActivity(unittest.TestCase):
+    T0 = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)  # خارج المواعيد
+
+    def setUp(self):
+        self.app = make_app()
+        self.act = self.app.activity
+        self.n = 0
+
+    def say(self, uid, text=None, at=None, **extra):
+        self.n += 1
+        m = {"message_id": self.n, "date": int((at or self.T0).timestamp()),
+             "chat": {"id": GROUP, "type": "supergroup", "username": "wealthexcelworldcommunity"},
+             "from": {"id": uid, "first_name": f"عضو{uid}", "username": f"u{uid}"}, **extra}
+        if text is not None:
+            m["text"] = text
+        handle_update({"update_id": self.n, "message": m}, self.app)
+
+    def good(self, uid, count, day=0):
+        for i in range(count):
+            self.say(uid, f"رسالة مفيدة رقمها كذا {'اب' * (i + 1)}", self.T0 + timedelta(days=day, minutes=i))
+
+    def points(self, days=1):
+        d = self.T0.date()
+        return {int(s["id"]): s["points"] for s in self.act.rank(d, d + timedelta(days=days - 1))[0]}
+
+    def test_only_real_messages_count(self):
+        m = lambda k: self.T0 + timedelta(minutes=k)
+        self.say(1, "هلا والله")                       # كلمتان
+        self.say(1, "😂 😂 😂 😂")
+        self.say(1, sticker={})
+        self.say(1, "صباح الخير يا جماعة", m(1))        # +1
+        self.say(1, "كيف حالكم اليوم جميعا", m(1))      # قبل مرور دقيقة
+        self.say(1, "صباح الخير يا جماعة", m(3))        # مكررة
+        self.say(1, "منقول من قناة أخرى", m(5), forward_origin={"type": "channel"})
+        self.say(1, new_chat_members=[{"id": 1}])       # رسالة نظام
+        self.say(900, "كلام من مشرف مجهول", m(6), sender_chat={"id": GROUP})
+        self.assertEqual(self.points(), {1: 1})
+        self.assertEqual(self.app.store.data["activity"]["2026-12-28"]["1"][0], 7)
+
+        other = {"message_id": 1, "date": 1, "chat": {"id": -7, "type": "supergroup", "username": "x"},
+                 "from": {"id": 5}, "text": "هذا قروب آخر تماما"}
+        handle_update({"update_id": 1, "message": other}, self.app)
+        self.assertEqual(self.points(), {1: 1})
+
+    def test_example_from_plan_steady_member_beats_spammer(self):
+        self.good(1, 300)  # 300 رسالة في يوم واحد: 20 + 5
+        for day in range(7):
+            self.good(2, 8, day)  # 7 × (8 + 5) + 15
+        for day in range(4):
+            self.say(2, photo=[{}], at=self.T0 + timedelta(days=day, hours=4))  # 4 م: وقت الصفقة
+            self.say(2, photo=[{}], at=self.T0 + timedelta(days=day, hours=4))  # الثانية لا تزيد
+        self.assertEqual(self.points(7), {1: 25, 2: 126})
+        self.assertEqual(self.points(6)[2], 6 * 13 + 20)  # أقل من 7 أيام: بدون مكافأة
+
+    def test_photo_points_only_inside_appointments(self):
+        self.say(1, photo=[{}])  # 12 ظهرًا
+        self.assertEqual(self.points(), {})
+        self.say(1, photo=[{}], at=self.T0 + timedelta(hours=4))   # الصفقة
+        self.say(1, photo=[{}], at=self.T0 + timedelta(hours=7))   # الأرباح
+        self.assertEqual(self.points(), {1: 10})
+
+    def test_streak_broken_by_a_gap(self):
+        for day in (0, 1, 2, 4, 5, 6, 7):
+            self.good(1, 5, day)
+        self.assertEqual(self.points(8), {1: 7 * 10})
+
+    def test_parse_range(self):
+        today = date(2027, 1, 10)
+        self.assertEqual(parse_range("1/1 7/1", today), (date(2027, 1, 1), date(2027, 1, 7)))
+        self.assertEqual(parse_range("من ٢٨/١٢ الى ٣/١", today), (date(2026, 12, 28), date(2027, 1, 3)))
+        self.assertEqual(parse_range("2027-01-07 2027-01-01", today), (date(2027, 1, 1), date(2027, 1, 7)))
+        self.assertEqual(parse_range("5/1/2027", today), (date(2027, 1, 5),) * 2)
+        for bad in ("", "امس", "31/2 5/3", "1/1 2/1 3/1", "1-2-3-4"):
+            with self.assertRaises(ValueError):
+                parse_range(bad, today)
+
+    def test_admin_flow_custom_range_and_publish(self):
+        api = self.app.api
+        self.good(1, 6)
+        self.good(900, 6)  # مشرف: خارج الترتيب
+        self.app.store.data["members"]["1"]["n"] = "<b>أحمد"
+        handle_update(msg("/top"), self.app)  # غير المدير
+        self.assertNotIn("تفاعل", api.last("sendMessage")["text"])
+        handle_update(cb("tp:all"), self.app)
+        self.assertIn("لم يعد متاحًا", api.last("editMessageText")["text"])
+
+        handle_update(msg("/top", uid=ADMIN), self.app)
+        self.assertIn("tp:c", json.dumps(api.last("sendMessage")))
+        handle_update(cb("tp:c", uid=ADMIN), self.app)
+        handle_update(msg("كلام", uid=ADMIN), self.app)
+        self.assertIn("لم أفهم", api.last("sendMessage")["text"])
+        handle_update(msg("2026-12-28", uid=ADMIN), self.app)
+        out = api.last("sendMessage")
+        self.assertIn("11 نقطة", out["text"])
+        self.assertNotIn("عضو900", out["text"])
+        pub = buttons(out["reply_markup"])[0]["callback_data"]
+        self.assertEqual(pub, "tp:pub:20261228:20261228:10")
+
+        sent = len(api.of("sendMessage"))
+        handle_update(cb(pub, uid=ADMIN), self.app)
+        self.assertEqual(len(api.of("sendMessage")), sent)  # لا نشر قبل التأكيد
+        handle_update(cb(pub.replace("pub", "go"), uid=ADMIN), self.app)
+        posted = api.last("sendMessage")
+        self.assertEqual(posted["chat_id"], "@WealthExcelWORLDCommunity")
+        self.assertIn('<a href="tg://user?id=1">&lt;b&gt;أحمد</a>', posted["text"])
+
+    def test_top20_fits_in_one_message_and_old_days_are_dropped(self):
+        for uid in range(1, 30):
+            self.say(uid, "رسالة طويلة فيها كلام")
+            self.app.store.data["members"][str(uid)] = {"n": "ن" * 128, "u": "u" * 32}
+        d = self.T0.date()
+        for public in (False, True):
+            text = self.act._result(d, d, 20, public)
+            self.assertLess(len(text), 4096)
+            self.assertIn("20.", text)
+        self.good(1, 1, day=90)
+        self.assertEqual(list(self.app.store.data["activity"]), ["2027-03-28"])
+
+    def test_counter_is_saved_lazily_but_not_lost_on_shutdown(self):
+        api = FakeAPI()
+        store = self.app.store = Store(api=api, chat_id=1)
+        store.load()
+        store.flush()
+        saved = len(api.calls)
+        self.good(1, 3)
+        store.flush()
+        self.assertEqual(len(api.calls), saved)
+        store.flush(final=True)
+        self.assertIn(b"2026-12-28", api.uploaded.get("document", api.uploaded.get("file"))[1])
 
 
 class TestPrivateMessages(unittest.TestCase):
