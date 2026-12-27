@@ -11,13 +11,14 @@ import html
 import re
 from datetime import date, datetime, timedelta, timezone
 
-from bot.alarm import MONTHS
+from bot.alarm import MONTHS, ar_count
 from bot.telegram import TelegramError
 from bot.ui import Reply, btn, kb
 
 UTC = timezone.utc
 CONTENT_KEYS = ("text", "caption", "photo", "video", "animation", "sticker", "voice", "audio",
                 "document", "video_note")
+POINT_FORMS = ("نقطة واحدة", "نقطتان", "نقاط", "نقطة")
 MEDALS = ("🥇", "🥈", "🥉")
 CUSTOM_HELP = ("🗓 اكتب المدة: من تاريخ إلى تاريخ، مثل:\n1/1 7/1\nأو مع السنة:\n"
                "2027-01-01 2027-01-07\n\nويمكنك كتابة يوم واحد فقط. للإلغاء: /cancel")
@@ -145,7 +146,7 @@ class Activity:
         days = self.app.store.data["activity"]
         _, msgs, people = self.rank(_today(), _today())
         since = (f"📅 العد بدأ: {day_label(date.fromisoformat(min(days)))}\n"
-                 f"💬 اليوم حتى الآن: {msgs} رسالة من {people} عضوًا" if days
+                 f"💬 اليوم حتى الآن: الرسائل {msgs} · المشاركون {people}" if days
                  else "⏳ لم تُسجَّل أي رسالة بعد. سيبدأ العد مع أول رسالة في القروب.")
         return Reply(f"🏆 تفاعل القروب @{self.group}\n\n{since}\n\nاختر المدة 👇", kb([
             [btn("🏅 أقوى 20 (كل الأيام)", "tp:all")],
@@ -169,11 +170,11 @@ class Activity:
             elif s["u"]:
                 name += f" (@{s['u']})"
             place = MEDALS[i] if i < 3 else f"{i + 1}."
-            lines.append(f"{place} {name}: {s['points']} نقطة\n"
-                         f"💬 {s['msgs']} · 📸 {s['photos']} · ✅ {s['active']} يوم نشط")
+            lines.append(f"{place} {name}: {ar_count(s['points'], POINT_FORMS)}\n"
+                         f"💬 {s['msgs']} · 📸 {s['photos']} · ✅ الأيام النشطة: {s['active']}")
         if not ranked:
             lines.append("لا توجد نقاط في هذه المدة.")
-        lines.append(f"📊 القروب كله: {msgs} رسالة من {people} عضوًا")
+        lines.append(f"📊 القروب كله: الرسائل {msgs} · المشاركون {people}")
         return "\n\n".join(lines) + ("" if public else note)
 
     def show(self, start: date, end: date, limit: int) -> Reply:
