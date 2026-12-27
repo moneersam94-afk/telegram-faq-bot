@@ -2,7 +2,8 @@
 
 تُحفظ أرقام كل عضو لكل يوم (بتوقيت غرينتش) بدون نص الرسائل:
     activity[اليوم][العضو] = [كل الرسائل، المحسوبة منها، الصور، مواعيد شارك فيها بصورة (بتّات)]
-قيم النقاط في content.json ← activity، وتُحسب عند الطلب، فتغييرها يسري على الأيام السابقة أيضًا.
+قيم النقاط في content.json ← activity، وتُحسب عند الطلب، ومجموعها جمع مباشر للأيام، فنقاط أي مدة
+تساوي دائمًا مجموع نقاط أجزائها.
 """
 
 from __future__ import annotations
@@ -114,30 +115,20 @@ class Activity:
 
     def rank(self, start: date, end: date, exclude=()) -> tuple[list[dict], int, int]:
         """(الأعضاء مرتبين بالنقاط، مجموع رسائل القروب، عدد من كتبوا) بين يومين شاملين."""
-        c, store = self.cfg, self.app.store
+        store = self.app.store
         with store.lock:
-            days = {date.fromisoformat(d): {u: list(r) for u, r in rows.items()}
-                    for d, rows in store.data["activity"].items()
-                    if start.isoformat() <= d <= end.isoformat()}
+            rows = [(u, *r) for d, day in store.data["activity"].items()
+                    if start.isoformat() <= d <= end.isoformat() for u, r in day.items()]
             members = {u: dict(m) for u, m in store.data["members"].items()}
         stats: dict[str, dict] = {}
-        for d in sorted(days):
-            for uid, (msgs, counted, photos, mask) in days[d].items():
-                s = stats.setdefault(uid, {"id": uid, "msgs": 0, "photos": 0, "points": 0,
-                                           "active": 0, "run": 0, "last": None,
-                                           **members.get(uid, {"n": "", "u": ""})})
-                s["msgs"] += msgs
-                s["photos"] += photos
-                s["points"] += counted + c["photo_points"] * bin(mask).count("1")
-                if counted >= c["active_messages"]:
-                    s["run"] = s["run"] + 1 if s["last"] == d - timedelta(days=1) else 1
-                    s["last"] = d
-                    s["active"] += 1
-                    s["points"] += c["active_points"]
-                    if s["run"] % c["streak_days"] == 0:
-                        s["points"] += c["streak_points"]
+        for uid, msgs, counted, photos, mask in rows:
+            s = stats.setdefault(uid, {"id": uid, "msgs": 0, "photos": 0, "points": 0,
+                                       **members.get(uid, {"n": "", "u": ""})})
+            s["msgs"] += msgs
+            s["photos"] += photos
+            s["points"] += counted + self.cfg["photo_points"] * bin(mask).count("1")
         ranked = sorted((s for s in stats.values() if s["points"] and s["id"] not in exclude),
-                        key=lambda s: (-s["points"], -s["active"], -s["msgs"], s["id"]))
+                        key=lambda s: (-s["points"], -s["msgs"], s["id"]))
         return ranked, sum(s["msgs"] for s in stats.values()), len(stats)
 
     # ------------------------------------------------------------- admin UI
@@ -171,7 +162,7 @@ class Activity:
                 name += f" (@{s['u']})"
             place = MEDALS[i] if i < 3 else f"{i + 1}."
             lines.append(f"{place} {name}: {ar_count(s['points'], POINT_FORMS)}\n"
-                         f"💬 {s['msgs']} · 📸 {s['photos']} · ✅ الأيام النشطة: {s['active']}")
+                         f"💬 الرسائل {s['msgs']} · 📸 الصور {s['photos']}")
         if not ranked:
             lines.append("لا توجد نقاط في هذه المدة.")
         lines.append(f"📊 القروب كله: الرسائل {msgs} · المشاركون {people}")

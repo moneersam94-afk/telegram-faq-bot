@@ -777,14 +777,18 @@ class TestActivity(unittest.TestCase):
         self.assertEqual(self.points(), {1: 1})
 
     def test_example_from_plan_steady_member_beats_spammer(self):
-        self.good(1, 200)  # 200 رسالة في يوم واحد: 20 + 5
+        self.good(1, 200)  # 200 رسالة في يوم واحد: الحد 20
         for day in range(7):
-            self.good(2, 8, day)  # 7 × (8 + 5) + 15
+            self.good(2, 8, day)  # 7 × 8
         for day in range(4):
             self.say(2, photo=[{}], at=self.T0 + timedelta(days=day, hours=4))  # 4 م: وقت الصفقة
             self.say(2, photo=[{}], at=self.T0 + timedelta(days=day, hours=4))  # الثانية لا تزيد
-        self.assertEqual(self.points(7), {1: 25, 2: 126})
-        self.assertEqual(self.points(6)[2], 6 * 13 + 20)  # أقل من 7 أيام: بدون مكافأة
+        self.assertEqual(self.points(7), {1: 20, 2: 7 * 8 + 4 * 5})
+        # أي مدة = مجموع أجزائها، مهما كان التقسيم
+        d = [self.T0.date() + timedelta(days=i) for i in range(7)]
+        total = lambda a, b: {s["id"]: s["points"] for s in self.act.rank(d[a], d[b])[0]}["2"]
+        for cut in range(6):
+            self.assertEqual(total(0, cut) + total(cut + 1, 6), total(0, 6))
 
     def test_photo_points_only_inside_appointments(self):
         self.say(1, photo=[{}])  # 12 ظهرًا
@@ -792,11 +796,6 @@ class TestActivity(unittest.TestCase):
         self.say(1, photo=[{}], at=self.T0 + timedelta(hours=4))   # الصفقة
         self.say(1, photo=[{}], at=self.T0 + timedelta(hours=7))   # الأرباح
         self.assertEqual(self.points(), {1: 10})
-
-    def test_streak_broken_by_a_gap(self):
-        for day in (0, 1, 2, 4, 5, 6, 7):
-            self.good(1, 5, day)
-        self.assertEqual(self.points(8), {1: 7 * 10})
 
     def test_parse_range(self):
         today = date(2027, 1, 10)
@@ -825,7 +824,7 @@ class TestActivity(unittest.TestCase):
         self.assertIn("لم أفهم", api.last("sendMessage")["text"])
         handle_update(msg("2026-12-28", uid=ADMIN), self.app)
         out = api.last("sendMessage")
-        self.assertIn("11 نقطة", out["text"])
+        self.assertIn("6 نقاط", out["text"])
         self.assertNotIn("عضو900", out["text"])
         pub = buttons(out["reply_markup"])[0]["callback_data"]
         self.assertEqual(pub, "tp:pub:20261228:20261228:10")
