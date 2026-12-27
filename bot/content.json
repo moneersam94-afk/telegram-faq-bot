@@ -224,7 +224,7 @@
     "group": "WealthExcelWORLDCommunity",
     "keep_days": 90,
     "min_words": 3,
-    "cooldown_seconds": 60,
+    "cooldown_seconds": 180,
     "message_cap": 20,
     "photo_points": 5,
     "active_messages": 5,

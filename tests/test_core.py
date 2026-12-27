@@ -751,7 +751,7 @@ class TestActivity(unittest.TestCase):
 
     def good(self, uid, count, day=0):
         for i in range(count):
-            self.say(uid, f"رسالة مفيدة رقمها كذا {'اب' * (i + 1)}", self.T0 + timedelta(days=day, minutes=i))
+            self.say(uid, f"رسالة مفيدة رقمها كذا {'اب' * (i + 1)}", self.T0 + timedelta(days=day, minutes=3 * i))
 
     def points(self, days=1):
         d = self.T0.date()
@@ -763,9 +763,9 @@ class TestActivity(unittest.TestCase):
         self.say(1, "😂 😂 😂 😂")
         self.say(1, sticker={})
         self.say(1, "صباح الخير يا جماعة", m(1))        # +1
-        self.say(1, "كيف حالكم اليوم جميعا", m(1))      # قبل مرور دقيقة
-        self.say(1, "صباح الخير يا جماعة", m(3))        # مكررة
-        self.say(1, "منقول من قناة أخرى", m(5), forward_origin={"type": "channel"})
+        self.say(1, "كيف حالكم اليوم جميعا", m(3))      # قبل مرور 3 دقائق
+        self.say(1, "صباح الخير يا جماعة", m(5))        # مكررة
+        self.say(1, "منقول من قناة أخرى", m(9), forward_origin={"type": "channel"})
         self.say(1, new_chat_members=[{"id": 1}])       # رسالة نظام
         self.say(900, "كلام من مشرف مجهول", m(6), sender_chat={"id": GROUP})
         self.assertEqual(self.points(), {1: 1})
@@ -777,7 +777,7 @@ class TestActivity(unittest.TestCase):
         self.assertEqual(self.points(), {1: 1})
 
     def test_example_from_plan_steady_member_beats_spammer(self):
-        self.good(1, 300)  # 300 رسالة في يوم واحد: 20 + 5
+        self.good(1, 200)  # 200 رسالة في يوم واحد: 20 + 5
         for day in range(7):
             self.good(2, 8, day)  # 7 × (8 + 5) + 15
         for day in range(4):
