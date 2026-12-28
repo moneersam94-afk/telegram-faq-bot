@@ -14,6 +14,7 @@ from bot import admin
 from bot.activity import Activity
 from bot.alarm import Alarm
 from bot.groups import GROUP_TYPES, Groups
+from bot.invites import Invites
 from bot.storage import Store
 from bot.telegram import TelegramAPI, TelegramError  # noqa: F401  (يُستورد من هنا أيضًا)
 from bot.ui import Ctx, Reply, btn, home_row, kb, url_btn
@@ -29,7 +30,7 @@ def load_content(path: Path = CONTENT_PATH) -> dict:
     with open(path, encoding="utf-8") as f:
         c = json.load(f)
     for key in ("welcome", "prompt", "fallback", "explanations", "faq", "report", "alarm",
-                "activity"):
+                "activity", "invites"):
         if key not in c:
             raise ValueError(f"content.json: الحقل '{key}' مفقود")
     for key in ("explanations", "faq", "report"):
@@ -74,6 +75,7 @@ class App:
         self.alarm = Alarm(self)
         self.groups = Groups(self)
         self.activity = Activity(self)
+        self.invites = Invites(self)
 
 
 # ------------------------------------------------------- Arabic text matching
@@ -178,7 +180,8 @@ def main_menu(app: App, chat_id) -> dict:
         second.insert(0, btn(c["accounts"]["title"], "acc"))
     return kb([[btn(alarm_label, "a")],
                [btn(c["explanations"]["title"], "e"), btn(c["faq"]["title"], "f")],
-               second])
+               second,
+               [btn(c["invites"]["title"], "inv")]])
 
 
 def accounts_reply(c: dict) -> Reply:
@@ -347,6 +350,7 @@ def handle_update(update: dict, app: App) -> None:
         upd = update["chat_member"]
         if (upd.get("chat") or {}).get("type") in GROUP_TYPES:
             app.groups.on_chat_member(upd)
+            app.invites.on_chat_member(upd)
     elif "my_chat_member" in update:
         upd = update["my_chat_member"]
         if (upd.get("chat") or {}).get("type") in GROUP_TYPES:
@@ -414,6 +418,8 @@ def _command(ctx: Ctx, cmd: str, arg: str, msg: dict):
         return report_menu(c)
     if cmd in ("/explain", "/learn"):
         return explain_menu(c)
+    if cmd == "/invite":
+        return ctx.app.invites.panel(ctx)
     if cmd == "/myid":
         return Reply(f"🆔 معرّفك في تلجرام: {ctx.user.get('id')}")
     if ctx.is_admin:
@@ -465,6 +471,8 @@ def _route(ctx: Ctx, data: str) -> Reply:
         return report_menu(c)
     if data == "acc" and c.get("accounts"):
         return accounts_reply(c)
+    if data == "inv":
+        return ctx.app.invites.panel(ctx)
     if head == "tp":
         return ctx.app.activity.on_callback(ctx, parts)
     if head == "gr":

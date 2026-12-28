@@ -49,6 +49,9 @@ class FakeAPI:
             return self.chats.get(params["chat_id"], self.chat)
         if method == "getFile":
             return {"file_path": "docs/1.json"}
+        if method == "createChatInviteLink":
+            self._id += 1
+            return {"invite_link": f"https://t.me/+L{self._id}"}
         if method == "getChatAdministrators":
             return [{"user": {"id": 900}}]
         if method == "getChatMember":
@@ -157,7 +160,7 @@ class TestMenus(unittest.TestCase):
         self.assertIn("أحمد", sent["text"])
         self.assertIn("ويلث إكسل", sent["text"])
         self.assertEqual([b["callback_data"] for b in buttons(sent["reply_markup"])],
-                         ["a", "e", "f", "acc", "r"])
+                         ["a", "e", "f", "acc", "r", "inv"])
         self.assertIn("تفعيل", buttons(sent["reply_markup"])[0]["text"])
         self.assertNotIn("غير رسمي", sent["text"])
 
@@ -463,6 +466,48 @@ class TestStorage(unittest.TestCase):
         api.chats = {-100: {"pinned_message": {"message_id": 9, "text": "رسالة أخرى"}}}
         new().load()  # لا ملف في أي مكان: تنبيه بدل البدء فارغًا بصمت
         self.assertEqual(notes, [True, False])
+
+    def test_alerts_when_saving_stops_and_when_it_recovers(self):
+        api, notes = FakeAPI(), []
+        store = Store(api=api, chat_id=-100, on_save=notes.append)
+        store.load()
+        store._pinned, ok = True, api.call_files
+
+        def denied(method, files, **p):
+            raise TelegramError(method, "not enough rights", 403)
+        api.call_files = denied
+        store.set_sub(1, {"on": True})
+        self.assertFalse(store.flush())
+        self.assertEqual(notes, [])  # عطل لحظي: لا إزعاج
+        store._failing_since -= 121
+        store.flush()
+        store.flush()
+        self.assertEqual(notes, [False])
+        api.call_files = ok
+        self.assertTrue(store.flush())
+        self.assertEqual(notes, [False, True])
+
+    def test_daily_backup_uses_seven_messages(self):
+        api = FakeAPI()
+        store = Store(api=api, chat_id=-100)
+        store.backup(date(2026, 12, 28))  # قبل التحميل: لا شيء
+        self.assertEqual(api.calls, [])
+        store.load()
+        store.set_sub(42, {"on": True})
+        for i in range(8):
+            store.backup(date(2026, 12, 28) + timedelta(days=i))
+            store.backup(date(2026, 12, 28) + timedelta(days=i))  # مرة واحدة في اليوم
+        self.assertEqual(len(api.of("sendDocument")), 7)
+        self.assertEqual(len(api.of("editMessageMedia")), 1)
+        self.assertFalse(api.of("pinChatMessage"))
+        name, blob, _ = api.uploaded["file"]
+        self.assertEqual(name, "wealth_bot_state_2027-01-04.json")
+
+        app = make_app()  # النسخة الاحتياطية تُسترجع بإرسالها للبوت
+        app.api.blob = blob
+        app.store.api = app.api
+        handle_update(msg(uid=ADMIN, document={"file_name": name, "file_id": "F"}), app)
+        self.assertEqual(app.store.get_sub(42), {"on": True})
 
     def test_no_save_when_load_failed(self):
         api = FakeAPI()
@@ -860,6 +905,141 @@ class TestActivity(unittest.TestCase):
         self.assertEqual(len(api.calls), saved)
         store.flush(final=True)
         self.assertIn(b"2026-12-28", api.uploaded.get("document", api.uploaded.get("file"))[1])
+
+
+class TestInvites(unittest.TestCase):
+    DAY = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
+
+    def setUp(self):
+        self.app = make_app()
+        self.inv, self.api = self.app.invites, self.app.api
+        self.links = {}
+
+    def link(self, uid):
+        handle_update(cb("inv", uid=uid), self.app)
+        self.links[uid] = self.app.store.data["links"][str(uid)]
+        return self.links[uid]
+
+    def move(self, uid, joins=True, by=None, link=None, day=0, username="WealthExcelWORLDCommunity", **extra):
+        user = {"id": uid, "first_name": f"عضو{uid}", "is_bot": extra.pop("bot", False)}
+        out, into = {"status": "left", "user": user}, {"status": "member", "user": user}
+        upd = {"chat": {"id": GROUP, "type": "supergroup", "username": username},
+               "date": int((self.DAY + timedelta(days=day)).timestamp()),
+               "from": {"id": by, "first_name": f"عضو{by}"} if by else user,
+               "old_chat_member": out if joins else into, "new_chat_member": into if joins else out, **extra}
+        if link:
+            upd["invite_link"] = {"invite_link": link, "creator": {"id": 999, "is_bot": True}}
+        handle_update({"update_id": 1, "chat_member": upd}, self.app)
+
+    def pts(self, uid, day=0, days=1):
+        d = self.DAY.date() + timedelta(days=day)
+        ranked = self.app.activity.rank(d, d + timedelta(days=days - 1))[0]
+        return next((s["points"] for s in ranked if s["id"] == str(uid)), 0)
+
+    def test_link_and_direct_add_share_one_balance(self):
+        link = self.link(1)
+        self.assertEqual(self.link(1), link)  # ثابت
+        self.assertEqual(len(self.api.of("createChatInviteLink")), 1)
+        self.move(50, link=link)
+        self.assertEqual(self.pts(1), 0.5)
+        self.move(51, by=1)
+        self.assertEqual(self.pts(1), 1)
+
+    def test_what_does_not_count(self):
+        link = self.link(1)
+        self.move(1, link=link)                                # رابطه هو
+        self.move(50)                                          # دخل بنفسه
+        self.move(51, link="https://t.me/+other")              # رابط آخر
+        self.move(52, by=1, bot=True)                          # بوت
+        self.move(53, by=900, via_join_request=True)           # مشرف وافق على طلبه
+        self.move(54, link=link, username="other_group")       # قروب آخر
+        self.move(50, joins=False)
+        self.move(50, link=link)                               # كان عضوًا
+        self.move(55, joins=False)                             # عضو قديم من قبل التشغيل
+        self.move(55, by=1)
+        self.assertEqual(self.app.store.data["invites"], {})
+
+    def test_leaving_drops_points_and_return_restores_first_inviter(self):
+        a, b = self.link(1), self.link(2)
+        for uid in range(50, 60):
+            self.move(uid, link=a)
+        self.assertEqual(self.pts(1), 5)
+        self.move(50, joins=False, day=90)      # غادر بعد أشهر: تنقص من يوم دخوله
+        self.move(51, joins=False, by=900, day=90)
+        self.assertEqual(self.pts(1), 4)
+        self.move(50, link=b, day=100)          # عاد برابط شخص آخر
+        self.assertEqual((self.pts(1), self.pts(2, day=100)), (4.5, 0))
+
+    def test_daily_cap_is_fair(self):
+        link = self.link(1)
+        for uid in range(50, 72):
+            self.move(uid, link=link)           # 22 عضوًا
+        self.assertEqual(self.pts(1), 10)
+        self.move(50, joins=False)
+        self.move(51, joins=False)
+        self.assertEqual(self.pts(1), 10)       # بقي 20
+        self.move(52, joins=False)
+        self.assertEqual(self.pts(1), 9.5)
+        for uid in range(80, 84):
+            self.move(uid, link=link, day=1)    # السقف لكل يوم وحده
+        self.assertEqual((self.pts(1, day=1), self.pts(1, days=2)), (2, 11.5))
+
+    def test_merged_into_top_with_messages(self):
+        for uid in (50, 51, 52):
+            self.move(uid, by=1)
+        self.move(60, by=900)                   # مشرف: خارج الترتيب
+        for uid, text in ((1, "رسالة طويلة فيها كلام"), (2, "رسالة أخرى فيها كلام")):
+            handle_update({"update_id": 1, "message": {
+                "message_id": 1, "date": int(self.DAY.timestamp()), "text": text,
+                "chat": {"id": GROUP, "type": "supergroup", "username": "WealthExcelWORLDCommunity"},
+                "from": {"id": uid, "first_name": f"عضو{uid}"}}}, self.app)
+        d = self.DAY.date()
+        text = self.app.activity._result(d, d, 10)
+        self.assertIn("🥇 عضو1: 2.5 نقطة\n💬 الرسائل 1 · 📸 الصور 0 · 👥 الدعوات المستقرة 3", text)
+        self.assertNotIn("عضو900", text)
+        self.assertIn("الرسائل 2 · المشاركون 2", text)
+
+    def test_panel(self):
+        self.link(1)
+        now = int(datetime.now(UTC).timestamp())
+        for uid in (50, 51, 52):
+            self.move(uid, by=1, date=now)
+        self.move(52, joins=False)
+        handle_update(msg("/invite", uid=1), self.app)
+        text = self.api.last("sendMessage")["text"]
+        for part in (self.links[1], "المستقرون الآن: 2 · 🚪 غادروا: 1", "اليوم: 2 من 20", "نقاط الدعوات: 1\n"):
+            self.assertIn(part, text)
+
+        def denied(p):
+            raise TelegramError("createChatInviteLink", "not enough rights", 400)
+        self.api.fail["createChatInviteLink"] = denied
+        handle_update(cb("inv", uid=3), self.app)
+        self.assertIn("غير متاحة", self.api.last("editMessageText")["text"])
+        self.assertIn("دعوة المستخدمين", self.api.last("sendMessage")["text"])  # تنبيه المدير
+
+        def outsider(p):
+            raise TelegramError("getChatMember", "member not found", 400)
+        self.api.fail["getChatMember"] = outsider
+        handle_update(cb("inv", uid=4), self.app)
+        self.assertIn("لأعضاء القروب فقط", self.api.last("editMessageText")["text"])
+
+    def test_daily_review_catches_missed_leaves_only(self):
+        for uid in (50, 51, 52):
+            self.move(uid, by=1)
+
+        def status(p):
+            if p["user_id"] == 50:
+                raise TelegramError("getChatMember", "Bad Request: member not found", 400)
+            if p["user_id"] == 51:
+                raise TelegramError("getChatMember", "Bad Request: chat not found", 400)
+        self.api.fail["getChatMember"] = status
+        self.app.alarm.tick(self.DAY)                       # قبل 10 م: لا مراجعة
+        self.assertEqual(self.pts(1), 1.5)
+        self.app.alarm.tick(self.DAY.replace(hour=22, minute=5))
+        self.assertEqual(self.pts(1), 1)                    # الخطأ العام لا يُسقط أحدًا
+        n = len(self.api.of("getChatMember"))
+        self.app.alarm.tick(self.DAY.replace(hour=22, minute=6))
+        self.assertEqual(len(self.api.of("getChatMember")), n)
 
 
 class TestPrivateMessages(unittest.TestCase):

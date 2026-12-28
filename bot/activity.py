@@ -33,6 +33,10 @@ def day_label(d: date) -> str:
     return f"{d.day} {MONTHS[d.month - 1]}" + (f" {d.year}" if d.year != _today().year else "")
 
 
+def points_label(p: float) -> str:
+    return ar_count(int(p), POINT_FORMS) if p == int(p) else f"{p:g} نقطة"
+
+
 def range_label(a: date, b: date) -> str:
     return day_label(a) if a == b else f"من {day_label(a)} إلى {day_label(b)}"
 
@@ -127,17 +131,30 @@ class Activity:
             s["msgs"] += msgs
             s["photos"] += photos
             s["points"] += counted + self.cfg["photo_points"] * bin(mask).count("1")
+        msgs_total, writers = sum(s["msgs"] for s in stats.values()), len(stats)
+        for uid, per_day in self.app.invites.stable(start, end).items():
+            s = stats.setdefault(uid, {"id": uid, "msgs": 0, "photos": 0, "points": 0,
+                                       **members.get(uid, {"n": "", "u": ""})})
+            s["invited"] = sum(per_day.values())
+            s["points"] += self.app.invites.points(per_day)
         ranked = sorted((s for s in stats.values() if s["points"] and s["id"] not in exclude),
                         key=lambda s: (-s["points"], -s["msgs"], s["id"]))
-        return ranked, sum(s["msgs"] for s in stats.values()), len(stats)
+        return ranked, msgs_total, writers
 
     # ------------------------------------------------------------- admin UI
 
+    def _first_day(self) -> date | None:
+        """أقدم يوم فيه بيانات: الرسائل تُحذف بعد keep_days، والدعوات دائمة."""
+        store = self.app.store
+        with store.lock:
+            days = [*store.data["activity"], *(d for _, d, _ in store.data["invites"].values())]
+        return date.fromisoformat(min(days)) if days else None
+
     def menu(self) -> Reply:
-        days = self.app.store.data["activity"]
+        first = self._first_day()
         _, msgs, people = self.rank(_today(), _today())
-        since = (f"📅 العد بدأ: {day_label(date.fromisoformat(min(days)))}\n"
-                 f"💬 اليوم حتى الآن: الرسائل {msgs} · المشاركون {people}" if days
+        since = (f"📅 العد بدأ: {day_label(first)}\n"
+                 f"💬 اليوم حتى الآن: الرسائل {msgs} · المشاركون {people}" if first
                  else "⏳ لم تُسجَّل أي رسالة بعد. سيبدأ العد مع أول رسالة في القروب.")
         return Reply(f"🏆 تفاعل القروب @{self.group}\n\n{since}\n\nاختر المدة 👇", kb([
             [btn("🏅 أقوى 20 (كل الأيام)", "tp:all")],
@@ -161,18 +178,18 @@ class Activity:
             elif s["u"]:
                 name += f" (@{s['u']})"
             place = MEDALS[i] if i < 3 else f"{i + 1}."
-            lines.append(f"{place} {name}: {ar_count(s['points'], POINT_FORMS)}\n"
-                         f"💬 الرسائل {s['msgs']} · 📸 الصور {s['photos']}")
+            lines.append(f"{place} {name}: {points_label(s['points'])}\n"
+                         f"💬 الرسائل {s['msgs']} · 📸 الصور {s['photos']}"
+                         f" · 👥 الدعوات المستقرة {s.get('invited', 0)}")
         if not ranked:
             lines.append("لا توجد نقاط في هذه المدة.")
         lines.append(f"📊 القروب كله: الرسائل {msgs} · المشاركون {people}")
         return "\n\n".join(lines) + ("" if public else note)
 
     def show(self, start: date, end: date, limit: int) -> Reply:
-        days = self.app.store.data["activity"]
-        text = self._result(start, end, limit)
-        if days and start.isoformat() < min(days):
-            text += f"\n\nℹ️ العد بدأ يوم {day_label(date.fromisoformat(min(days)))}، فما قبله غير محسوب."
+        text, first = self._result(start, end, limit), self._first_day()
+        if first and start < first:
+            text += f"\n\nℹ️ العد بدأ يوم {day_label(first)}، فما قبله غير محسوب."
         return Reply(text, kb([
             [btn("📣 نشر في القروب", f"tp:pub:{start:%Y%m%d}:{end:%Y%m%d}:{limit}")],
             [btn("⬅️ مدة أخرى", "tp")]]))
@@ -195,8 +212,7 @@ class Activity:
         if act == "":
             return self.menu()
         if act == "all":
-            days = self.app.store.data["activity"]
-            return self.show(date.fromisoformat(min(days)) if days else today, today, 20)
+            return self.show(self._first_day() or today, today, 20)
         if act == "d":
             return self.show(today - timedelta(days=int(parts[2]) - 1), today, 10)
         if act == "y":

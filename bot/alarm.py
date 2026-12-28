@@ -560,6 +560,7 @@ class Alarm:
         groups = getattr(self.app, "groups", None)
         if groups:
             groups.tick(now)
+            self.app.invites.tick(now)
         store.prune(now.timestamp() - 3 * 86400)
         store.flush()
 

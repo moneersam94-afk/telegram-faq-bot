@@ -227,5 +227,10 @@
     "cooldown_seconds": 180,
     "message_cap": 20,
     "photo_points": 5
+  },
+  "invites": {
+    "title": "🔗 رابط دعوتي",
+    "points": 0.5,
+    "daily_cap": 10
   }
 }

@@ -49,15 +49,23 @@ def _storage_missing(found_in_fallback: bool) -> None:
         "وسأضيف الناقص بدون حذف الموجود.")
 
 
+def _storage_save(ok: bool) -> None:
+    APP.groups.notify_admins(
+        "✅ عاد حفظ البيانات يعمل، ولم يضع شيء." if ok else
+        "🚨 لا أستطيع حفظ البيانات منذ دقيقتين! كل جديد سيضيع إذا أُعيد تشغيل السيرفر.\n\n"
+        "تأكد أنني مشرف في قناة التخزين بصلاحيتي نشر الرسائل وتعديلها. أعيد المحاولة تلقائيًا.")
+
+
 STORE = Store(api=API if STORAGE_CHAT else None, chat_id=STORAGE_CHAT,
               local_path=os.environ.get("STATE_FILE", "state.json"),
               fallback_chat_id=ADMINS[0] if ADMINS and ADMINS[0] != STORAGE_CHAT else None,
-              on_missing=_storage_missing)
+              on_missing=_storage_missing, on_save=_storage_save)
 APP = App(API, CONTENT, STORE, ADMINS) if API else None
 
 COMMANDS = [
     {"command": "start", "description": "القائمة الرئيسية"},
     {"command": "alarm", "description": "منبه الصفقات اليومية"},
+    {"command": "invite", "description": "رابط دعوتي للقروب"},
     {"command": "faq", "description": "الأسئلة الشائعة"},
     {"command": "report", "description": "الإبلاغ عن مشكلة"},
 ]

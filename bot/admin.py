@@ -10,7 +10,6 @@ import re
 import time
 from datetime import date, datetime, timezone
 
-from bot.storage import FILE_NAME
 from bot.telegram import TelegramError, send_many
 from bot.ui import Reply, btn, kb
 
@@ -18,7 +17,7 @@ HELP = """👑 أوامر المدير
 
 /stats  إحصائيات المستخدمين والمشتركين والقروبات
 /groups  إدارة القروبات وتنبيهاتها
-/top  أكثر الأعضاء تفاعلًا ونقاطهم لأي مدة تحددها
+/top  أكثر الأعضاء تفاعلًا ودعوات ونقاطهم لأي مدة تحددها
 /broadcast  ردّ بهذا الأمر على أي رسالة (نص، صورة، فيديو) لإرسالها جماعيًا
 /send @username  مراسلة مستخدم معيّن (أو بمعرّفه الرقمي)
 /user اسم  البحث عن مستخدم بالاسم أو اليوزر
@@ -51,7 +50,7 @@ def on_media(ctx, msg: dict) -> bool:
                  f"{channel_post_link(chat, origin['message_id'])}\n\n"
                  "⚠️ يجب أن يكون البوت مشرفًا في القناة حتى يقدر ينسخ المنشور.")
         return True
-    if (msg.get("document") or {}).get("file_name") == FILE_NAME:
+    if re.fullmatch(r"wealth_bot_state.*\.json", (msg.get("document") or {}).get("file_name") or ""):
         ctx.send(restore_state(ctx.app.store, msg["document"]["file_id"]))
         return True
     for kind in MEDIA_KINDS:
@@ -80,13 +79,18 @@ def restore_state(store, file_id: str) -> str:
                              {str(int(i)): [int(a), int(b), int(c), int(e)]
                               for i, (a, b, c, e) in rows.items()}
                              for d, rows in (data.get("activity") or {}).items()}
+        clean["invites"] = {str(int(i)): [str(int(by)), date.fromisoformat(d).isoformat(), int(alive)]
+                            for i, (by, d, alive) in (data.get("invites") or {}).items()}
+        clean["known"] = {str(int(i)): 1 for i in (data.get("known") or {})}
+        clean["links"] = {str(int(i)): str(v) for i, v in (data.get("links") or {}).items()}
     except (TelegramError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         print("restore failed:", type(e).__name__, flush=True)
         return "❌ لم أستطع قراءة هذا الملف، ولم يتغير شيء."
     added = store.merge(clean)
     store.mark_dirty()
     return (f"✅ استرجعت من الملف ما كان ناقصًا:\n💬 القروبات: {added['groups']}\n"
-            f"⏰ مسجلون في المنبه: {added['subs']}\n👥 المستخدمون: {added['users']}\n\n"
+            f"⏰ مسجلون في المنبه: {added['subs']}\n👥 المستخدمون: {added['users']}\n"
+            f"🔗 الدعوات: {added['invites']}\n\n"
             "البيانات الحالية لم تتغير.")
 
 
