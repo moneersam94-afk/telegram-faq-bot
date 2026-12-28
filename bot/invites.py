@@ -29,10 +29,6 @@ def is_in(member: dict | None) -> bool:
         (status == "restricted" and bool(member.get("is_member")))
 
 
-def num(x: float) -> str:
-    return f"{x:g}"
-
-
 class Invites:
     def __init__(self, app):
         self.app = app
@@ -118,18 +114,12 @@ class Invites:
                 f"«دعوة المستخدمين عبر الرابط».\n({e.description})")
             return Reply(f"{title}\n\n⏳ روابط الدعوة غير متاحة الآن، جرّب لاحقًا.",
                          kb([again, home_row()]))
-        store, today = self.app.store, datetime.now(UTC).date().isoformat()
-        mine = self.stable().get(uid, Counter())
-        with store.lock:
-            left = sum(1 for inviter, _, alive in store.data["invites"].values()
-                       if inviter == uid and not alive)
-        full = round(self.cfg["daily_cap"] / self.cfg["points"])
+        with self.app.store.lock:
+            mine = [alive for inviter, _, alive in self.app.store.data["invites"].values()
+                    if inviter == uid]
+        stable = sum(mine)
         text = (f"{title}\n\nهذا رابطك الخاص والثابت، شاركه مع أصدقائك:\n{link}\n\n"
-                f"👥 المستقرون الآن: {sum(mine.values())} · 🚪 غادروا: {left}\n"
-                f"📅 اليوم: {mine[today]} من {full}\n"
-                f"⭐ نقاط الدعوات: {num(self.points(mine))}\n\n"
-                f"كل عضوين جديدين = نقطة، حتى {num(self.cfg['daily_cap'])} نقاط في اليوم. "
-                "النقطة تبقى ما دام العضو في القروب.")
+                f"👥 المستقرون الآن: {stable} · 🚪 غادروا: {len(mine) - stable}")
         share = f"https://t.me/share/url?url={quote(link, safe='')}"
         return Reply(text, kb([[url_btn("📤 مشاركة الرابط", share)], again, home_row()]))
 

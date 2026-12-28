@@ -1007,8 +1007,9 @@ class TestInvites(unittest.TestCase):
         self.move(52, joins=False)
         handle_update(msg("/invite", uid=1), self.app)
         text = self.api.last("sendMessage")["text"]
-        for part in (self.links[1], "المستقرون الآن: 2 · 🚪 غادروا: 1", "اليوم: 2 من 20", "نقاط الدعوات: 1\n"):
+        for part in (self.links[1], "المستقرون الآن: 2 · 🚪 غادروا: 1"):
             self.assertIn(part, text)
+        self.assertNotIn("نقاط", text)  # النقاط للمدير فقط
 
         def denied(p):
             raise TelegramError("createChatInviteLink", "not enough rights", 400)
