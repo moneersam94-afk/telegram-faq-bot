@@ -96,7 +96,9 @@ def ensure_webhook() -> str:
         info = API.call("getWebhookInfo")
         if info.get("url") != url or set(info.get("allowed_updates") or []) != set(ALLOWED_UPDATES):
             API.call("setWebhook", url=url, secret_token=SECRET, allowed_updates=ALLOWED_UPDATES)
-        API.call("setMyCommands", commands=COMMANDS)
+        # قائمة الأوامر في الخاص فقط: في القروبات كان الأعضاء يضغطونها باستمرار بلا فائدة
+        API.call("setMyCommands", commands=COMMANDS, scope={"type": "all_private_chats"})
+        API.call("deleteMyCommands")
         return (f"✅ البوت @{me['username']} يعمل ومربوط على:\n{url}\n"
                 f"💾 التخزين: {storage_status()}\n👑 عدد المدراء: {len(ADMINS)}\n"
                 f"💬 القروبات: {len(STORE.groups())}")

@@ -918,6 +918,21 @@ class TestActivity(unittest.TestCase):
         self.assertIn(b"2026-12-28", api.uploaded.get("document", api.uploaded.get("file"))[1])
 
 
+class TestServer(unittest.TestCase):
+    def test_commands_menu_only_in_private(self):
+        import os
+        from unittest import mock
+        from bot import server
+        api = FakeAPI()
+        real = api.call
+        api.call = lambda m, **p: real(m, **p) | ({"username": "b"} if m == "getMe" else {})
+        with mock.patch.object(server, "API", api), \
+                mock.patch.dict(os.environ, {"PUBLIC_URL": "https://x"}):
+            self.assertIn("✅", server.ensure_webhook())
+        self.assertEqual([p["scope"] for p in api.of("setMyCommands")], [{"type": "all_private_chats"}])
+        self.assertEqual(api.of("deleteMyCommands"), [{}])  # النطاق الافتراضي الذي يشمل القروبات
+
+
 class TestInvites(unittest.TestCase):
     DAY = datetime(2026, 12, 28, 12, 0, tzinfo=UTC)
 
