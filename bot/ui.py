@@ -19,12 +19,16 @@ def kb(rows) -> dict:
     return {"inline_keyboard": [r for r in rows if r]}
 
 
-def btn(text: str, data: str) -> dict:
-    return {"text": text, "callback_data": data}
+# ألوان الأزرار المتاحة في تلجرام، وبدونها اللون العادي. الإصدارات القديمة تتجاهلها.
+BLUE, GREEN, RED = "primary", "success", "danger"
 
 
-def url_btn(text: str, url: str) -> dict:
-    return {"text": text, "url": url}
+def btn(text: str, data: str, style: str | None = None) -> dict:
+    return {"text": text, "callback_data": data, **({"style": style} if style else {})}
+
+
+def url_btn(text: str, url: str, style: str | None = None) -> dict:
+    return {"text": text, "url": url, **({"style": style} if style else {})}
 
 
 def home_row() -> list:

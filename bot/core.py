@@ -17,7 +17,7 @@ from bot.groups import GROUP_TYPES, Groups
 from bot.invites import Invites
 from bot.storage import Store
 from bot.telegram import TelegramAPI, TelegramError  # noqa: F401  (يُستورد من هنا أيضًا)
-from bot.ui import Ctx, Reply, btn, home_row, kb, url_btn
+from bot.ui import BLUE, GREEN, RED, Ctx, Reply, btn, home_row, kb, url_btn
 
 CONTENT_PATH = Path(__file__).with_name("content.json")
 ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member", "chat_member"]
@@ -175,13 +175,13 @@ def main_menu(app: App, chat_id) -> dict:
     c = app.content
     alarm_label = ("⏰ منبه الصفقات اليومية (مفعّل ✅)" if app.alarm.is_on(chat_id)
                    else c["alarm"].get("button") or c["alarm"]["title"])
-    second = [btn(c["report"]["title"], "r")]
+    second = [btn(c["report"]["title"], "r", RED)]
     if c.get("accounts"):
         second.insert(0, btn(c["accounts"]["title"], "acc"))
-    return kb([[btn(alarm_label, "a")],
+    return kb([[btn(alarm_label, "a", None if app.alarm.is_on(chat_id) else GREEN)],
                [btn(c["explanations"]["title"], "e"), btn(c["faq"]["title"], "f")],
                second,
-               [btn(c["invites"]["title"], "inv")]])
+               [btn(c["invites"]["title"], "inv", BLUE)]])
 
 
 def accounts_reply(c: dict) -> Reply:

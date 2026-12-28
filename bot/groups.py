@@ -15,7 +15,7 @@ from functools import partial
 from bot import telegram
 from bot.alarm import GRACE, WEEKDAYS, clock, until_label
 from bot.telegram import TelegramError
-from bot.ui import Reply, btn, kb, url_btn
+from bot.ui import BLUE, RED, Reply, btn, kb, url_btn
 from bot.welcome import Welcome
 
 UTC = timezone.utc
@@ -190,7 +190,7 @@ class Groups:
         if not username:
             return None
         label = self.alarm.cfg.get("group_button") or "⏰ فعّل المنبه الخاص بك"
-        return kb([[url_btn(label, f"https://t.me/{username}?start=alarm")]])
+        return kb([[url_btn(label, f"https://t.me/{username}?start=alarm", BLUE)]])
 
     # ------------------------------------------------------------- scheduler
 
@@ -311,7 +311,7 @@ class Groups:
         rows = [[btn("⏸ إيقاف التنبيهات" if on else "▶️ تفعيل التنبيهات", f"gr:{cid}:t")],
                 [btn("👋 إيقاف الترحيب" if welcome else "👋 تفعيل الترحيب", f"gr:{cid}:w")],
                 [btn("🧪 رسالة تجريبية", f"gr:{cid}:x")],
-                [btn("🚪 إخراج البوت من القروب", f"gr:{cid}:rm")],
+                [btn("🚪 إخراج البوت من القروب", f"gr:{cid}:rm", RED)],
                 [btn("⬅️ القروبات", "gr")]]
         return Reply("\n".join(lines), kb(rows), toast)
 
@@ -347,7 +347,7 @@ class Groups:
         if act == "rm":
             return Reply(f"🚪 هل تريد إخراج البوت من «{g.get('title', '')}»؟\n"
                          "ستتوقف تنبيهاته في هذا القروب.",
-                         kb([[btn("نعم، أخرجه", f"gr:{cid}:rmy"), btn("✖️ لا", f"gr:{cid}")]]))
+                         kb([[btn("نعم، أخرجه", f"gr:{cid}:rmy", RED), btn("✖️ لا", f"gr:{cid}")]]))
         if act == "rmy":
             self.store.del_group(cid)
             try:

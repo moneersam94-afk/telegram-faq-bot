@@ -11,7 +11,7 @@ import time
 from datetime import date, datetime, timezone
 
 from bot.telegram import TelegramError, send_many
-from bot.ui import Reply, btn, kb
+from bot.ui import GREEN, Reply, btn, kb
 
 HELP = """👑 أوامر المدير
 
@@ -157,7 +157,7 @@ def confirm_send(ctx, msg: dict, uid: int):
     """بعد أن يكتب المدير رسالته: نطلب التأكيد قبل الإرسال."""
     name = display_name(ctx.app.store.get_user(uid), uid)
     ctx.send(f"📤 أرسل هذه الرسالة إلى {name}؟",
-             kb([[btn("✅ إرسال", f"ad:sd:{msg['message_id']}:{uid}"), btn("✖️ إلغاء", "ad:x")]]),
+             kb([[btn("✅ إرسال", f"ad:sd:{msg['message_id']}:{uid}", GREEN), btn("✖️ إلغاء", "ad:x")]]),
              reply_parameters={"message_id": msg["message_id"]})
 
 

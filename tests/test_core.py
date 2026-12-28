@@ -164,6 +164,17 @@ class TestMenus(unittest.TestCase):
         self.assertIn("تفعيل", buttons(sent["reply_markup"])[0]["text"])
         self.assertNotIn("غير رسمي", sent["text"])
 
+    def test_button_colours(self):
+        app = make_app()
+        handle_update(msg("/start"), app)
+        colours = lambda: {b["callback_data"]: b.get("style") for b in
+                           buttons(app.api.last("sendMessage")["reply_markup"])}
+        self.assertEqual(colours(), {"a": "success", "e": None, "f": None, "acc": None,
+                                     "r": "danger", "inv": "primary"})
+        app.alarm._edit(42, on=True)  # المنبه مفعّل: لا داعي للون
+        handle_update(msg("/start"), app)
+        self.assertIsNone(colours()["a"])
+
     def test_accounts_page(self):
         app = make_app()
         handle_update(cb("acc"), app)

@@ -13,7 +13,7 @@ import threading
 import time
 
 from bot.telegram import TelegramError
-from bot.ui import kb, url_btn
+from bot.ui import BLUE, kb, url_btn
 
 SEEN_SECONDS = 600  # لا نرحّب بنفس الشخص مرتين إذا وصلنا خبر انضمامه من مصدرين
 
@@ -86,7 +86,7 @@ class Welcome:
         if not username:
             return None
         return kb([[url_btn(self.cfg.get("button") or "ℹ️ معلومات أكثر",
-                            f"https://t.me/{username}?start=welcome")]])
+                            f"https://t.me/{username}?start=welcome", BLUE)]])
 
     def flush(self, cid: int):
         with self._lock:

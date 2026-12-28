@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 
 from bot.telegram import TelegramError, send_many
-from bot.ui import Reply, btn, chunk, home_row, kb
+from bot.ui import GREEN, RED, Reply, btn, chunk, home_row, kb
 
 try:
     from zoneinfo import ZoneInfo
@@ -297,7 +297,7 @@ class Alarm:
     def alert_buttons(self, ei: int, start: datetime | None, snooze: bool = True,
                       test: bool = False) -> dict:
         day = f"{start:%Y%m%d}" if start else "0"
-        row = [btn("✅ تمّ", f"a:ok:{ei}:{day}")]
+        row = [btn("✅ تمّ", f"a:ok:{ei}:{day}", GREEN)]
         if snooze:
             row.append(btn(f"😴 ذكّرني بعد {minutes_label(self.snooze_minutes)}",
                            f"a:sz:{ei}" + (":t" if test else "")))
@@ -331,7 +331,7 @@ class Alarm:
                       "• إيقاف مؤقت ليوم أو أكثر، ويرجع المنبه وحده بعدها"]
             if sub:
                 lines += ["", "🔕 المنبه موقوف حاليًا، وإعداداتك محفوظة."]
-            return Reply("\n".join(lines), kb([[btn("🔔 تفعيل المنبه", "a:on")], home_row()]),
+            return Reply("\n".join(lines), kb([[btn("🔔 تفعيل المنبه", "a:on", GREEN)], home_row()]),
                          toast)
 
         pause = sub.get("pause") or 0
@@ -364,7 +364,7 @@ class Alarm:
         ev_buttons = [btn(f"{ev.get('emoji', '')} {ev.get('button', ev['name'])} "
                           f"{'✅' if ev['id'] in sub.get('ev', []) else '❌'}", f"a:ev:{i}")
                       for i, ev in enumerate(self.events)]
-        rows = [[btn("🔕 إيقاف المنبه", "a:off")], *chunk(ev_buttons, 2),
+        rows = [[btn("🔕 إيقاف المنبه", "a:off", RED)], *chunk(ev_buttons, 2),
                 [btn("⏳ التذكير المسبق", "a:ld"), btn("🌍 تغيير التوقيت", "a:tz")],
                 [btn("▶️ استئناف التنبيهات", "a:rs") if paused else btn("⏸ إيقاف مؤقت", "a:ps")],
                 [btn("🧪 جرّب التنبيه", "a:t"), btn("🔄 تحديث", "a:")],

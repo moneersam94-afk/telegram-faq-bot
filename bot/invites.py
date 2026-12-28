@@ -16,7 +16,7 @@ from urllib.parse import quote
 
 from bot import telegram
 from bot.telegram import TelegramError
-from bot.ui import Ctx, Reply, btn, home_row, kb, url_btn
+from bot.ui import GREEN, Ctx, Reply, btn, home_row, kb, url_btn
 
 UTC = timezone.utc
 REVIEW_HOUR = 22  # غرينتش، بعد إغلاق آخر موعد
@@ -121,7 +121,7 @@ class Invites:
         text = (f"{title}\n\nهذا رابطك الخاص والثابت، شاركه مع أصدقائك:\n{link}\n\n"
                 f"👥 المستقرون الآن: {stable} · 🚪 غادروا: {len(mine) - stable}")
         share = f"https://t.me/share/url?url={quote(link, safe='')}"
-        return Reply(text, kb([[url_btn("📤 مشاركة الرابط", share)], again, home_row()]))
+        return Reply(text, kb([[url_btn("📤 مشاركة الرابط", share, GREEN)], again, home_row()]))
 
     def _link(self, user: dict) -> str:
         store, uid = self.app.store, str(user["id"])

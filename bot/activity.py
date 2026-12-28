@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from bot.alarm import MONTHS, ar_count
 from bot.telegram import TelegramError
-from bot.ui import Reply, btn, kb
+from bot.ui import GREEN, Reply, btn, kb
 
 UTC = timezone.utc
 CONTENT_KEYS = ("text", "caption", "photo", "video", "animation", "sticker", "voice", "audio",
@@ -225,7 +225,7 @@ class Activity:
         if act == "pub":
             return Reply(f"📣 أنشر أفضل {limit} ({range_label(start, end)}) في @{self.group}؟\n"
                          "سيصل إشعار لكل عضو في القائمة.",
-                         kb([[btn("✅ نشر", ":".join(["tp", "go", *parts[2:5]])),
+                         kb([[btn("✅ نشر", ":".join(["tp", "go", *parts[2:5]]), GREEN),
                               btn("✖️ إلغاء", "tp")]]))
         if act == "go":
             try:
