@@ -14,12 +14,16 @@ from datetime import date, datetime, timedelta, timezone
 
 from bot.alarm import MONTHS, ar_count
 from bot.telegram import TelegramError
-from bot.ui import GREEN, Reply, btn, kb
+from bot.ui import BLUE, GREEN, Reply, btn, kb
 
 UTC = timezone.utc
 CONTENT_KEYS = ("text", "caption", "photo", "video", "animation", "sticker", "voice", "audio",
                 "document", "video_note")
 POINT_FORMS = ("نقطة واحدة", "نقطتان", "نقاط", "نقطة")
+COUNTS = (10, 20, 50)
+PAGE = 20          # أعضاء في الرسالة الواحدة (حد تلجرام 4096 حرفًا)
+PUBLISH_MAX = 50   # كل اسم منشور يصله إشعار، فلا ننشر المئات
+LIMIT_HELP = "✏️ اكتب العدد الذي تريد رؤيته، مثل: 35\nللإلغاء: /cancel"
 MEDALS = ("🥇", "🥈", "🥉")
 CUSTOM_HELP = ("🗓 اكتب المدة: من تاريخ إلى تاريخ، مثل:\n1/1 7/1\nأو مع السنة:\n"
                "2027-01-01 2027-01-07\n\nويمكنك كتابة يوم واحد فقط. للإلغاء: /cancel")
@@ -117,7 +121,8 @@ class Activity:
         members = self.app.api.call("getChatAdministrators", chat_id="@" + self.group)
         return {str(m["user"]["id"]) for m in members}
 
-    def rank(self, start: date, end: date, exclude=()) -> tuple[list[dict], int, int]:
+    def rank(self, start: date, end: date, exclude=(),
+             zero: bool = False) -> tuple[list[dict], int, int]:
         """(الأعضاء مرتبين بالنقاط، مجموع رسائل القروب، عدد من كتبوا) بين يومين شاملين."""
         store = self.app.store
         with store.lock:
@@ -137,7 +142,7 @@ class Activity:
                                        **members.get(uid, {"n": "", "u": ""})})
             s["invited"] = sum(per_day.values())
             s["points"] += self.app.invites.points(per_day)
-        ranked = sorted((s for s in stats.values() if s["points"] and s["id"] not in exclude),
+        ranked = sorted((s for s in stats.values() if (s["points"] or zero) and s["id"] not in exclude),
                         key=lambda s: (-s["points"], -s["msgs"], s["id"]))
         return ranked, msgs_total, writers
 
@@ -157,42 +162,85 @@ class Activity:
                  f"💬 اليوم حتى الآن: الرسائل {msgs} · المشاركون {people}" if first
                  else "⏳ لم تُسجَّل أي رسالة بعد. سيبدأ العد مع أول رسالة في القروب.")
         return Reply(f"🏆 تفاعل القروب @{self.group}\n\n{since}\n\nاختر المدة 👇", kb([
-            [btn("🏅 أقوى 20 (كل الأيام)", "tp:all")],
-            [btn("اليوم", "tp:d:1"), btn("أمس", "tp:y")],
-            [btn("آخر 7 أيام", "tp:d:7"), btn("آخر 30 يومًا", "tp:d:30")],
-            [btn("🗓 من تاريخ إلى تاريخ", "tp:c")]]))
+            [btn("📅 اليوم", "tp:d:1"), btn("📅 أمس", "tp:y")],
+            [btn("📆 آخر 7 أيام", "tp:d:7"), btn("📆 آخر 30 يومًا", "tp:d:30")],
+            [btn("🗓 من تاريخ إلى تاريخ", "tp:c", BLUE)],
+            [btn("🏅 كل الأيام", "tp:all")]]))
 
-    def _result(self, start: date, end: date, limit: int, public: bool = False) -> str:
+    def _pages(self, start: date, end: date, limit: int, public: bool = False) -> list[str]:
+        """الترتيب مقسّمًا إلى رسائل. limit=0 يعني كل المشاركين، حتى من ليس له نقاط."""
         note, admins = "", set()
         try:
             admins = self._admin_ids()
         except (TelegramError, OSError) as e:
             print("activity: admins not loaded:", e, flush=True)
             note = "\n\n⚠️ لم أستطع معرفة المشرفين، فقد يظهرون في الترتيب."
-        ranked, msgs, people = self.rank(start, end, admins)
-        lines = [f"🏆 أفضل {limit} | {range_label(start, end)}"]
-        for i, s in enumerate(ranked[:limit]):
-            name = (s["n"] or "عضو")[:30]
-            if public:
-                name = f'<a href="tg://user?id={s["id"]}">{html.escape(name)}</a>'
-            elif s["u"]:
-                name += f" (@{s['u']})"
-            place = MEDALS[i] if i < 3 else f"{i + 1}."
-            lines.append(f"{place} {name}: {points_label(s['points'])}\n"
-                         f"💬 الرسائل {s['msgs']} · 📸 الصور {s['photos']}"
-                         f" · 👥 الدعوات المستقرة {s.get('invited', 0)}")
-        if not ranked:
-            lines.append("لا توجد نقاط في هذه المدة.")
-        lines.append(f"📊 القروب كله: الرسائل {msgs} · المشاركون {people}")
-        return "\n\n".join(lines) + ("" if public else note)
+        ranked, msgs, people = self.rank(start, end, admins, zero=not limit)
+        title = f"🏆 أفضل {limit}" if limit else f"👥 كل المشاركين ({len(ranked)})"
+        ranked = ranked[:limit or None]
+        count = max(1, -(-len(ranked) // PAGE))
+        out = []
+        for page in range(count):
+            head = f"{title} | {range_label(start, end)}"
+            lines = [head + (f"\n📄 صفحة {page + 1} من {count}" if count > 1 else "")]
+            for i, s in enumerate(ranked[page * PAGE:(page + 1) * PAGE], page * PAGE):
+                name = (s["n"] or "عضو")[:30]
+                if public:
+                    name = f'<a href="tg://user?id={s["id"]}">{html.escape(name)}</a>'
+                elif s["u"]:
+                    name += f" (@{s['u']})"
+                place = MEDALS[i] if i < 3 else f"{i + 1}."
+                lines.append(f"{place} {name}: {points_label(s['points'])}\n"
+                             f"💬 الرسائل {s['msgs']} · 📸 الصور {s['photos']}"
+                             f" · 👥 الدعوات المستقرة {s.get('invited', 0)}")
+            if not ranked:
+                lines.append("لا توجد نقاط في هذه المدة.")
+            if page == count - 1 or not public:
+                lines.append(f"📊 القروب كله: الرسائل {msgs} · المشاركون {people}")
+            out.append("\n\n".join(lines) + ("" if public else note))
+        return out
 
-    def show(self, start: date, end: date, limit: int) -> Reply:
-        text, first = self._result(start, end, limit), self._first_day()
+    def show(self, start: date, end: date, limit: int = 10, page: int = 0) -> Reply:
+        pages, first = self._pages(start, end, limit), self._first_day()
+        page = max(0, min(page, len(pages) - 1))
+        text = pages[page]
         if first and start < first:
             text += f"\n\nℹ️ العد بدأ يوم {day_label(first)}، فما قبله غير محسوب."
+        span = f"{start:%Y%m%d}:{end:%Y%m%d}"
+
+        def view(label: str, n: int, p: int = 0) -> dict:
+            return btn(("✅ " if n == limit and label[0] not in "◀▶📄" else "") + label,
+                       f"tp:v:{span}:{n}:{p}")
+
+        other = limit not in (0, *COUNTS)
+        publish = limit if 0 < limit <= PUBLISH_MAX else PUBLISH_MAX
+        nav = [view("◀️ السابق", limit, page - 1)] if page else []
+        if len(pages) > 1:
+            nav.append(view(f"📄 {page + 1} / {len(pages)}", limit, page))
+        if page < len(pages) - 1:
+            nav.append(view("▶️ التالي", limit, page + 1))
         return Reply(text, kb([
-            [btn("📣 نشر في القروب", f"tp:pub:{start:%Y%m%d}:{end:%Y%m%d}:{limit}")],
+            nav,
+            [view(f"أول {n}", n) for n in COUNTS],
+            [btn(f"✅ أول {limit}" if other else "✏️ عدد آخر", f"tp:n:{span}"),
+             view("👥 الكل", 0)],
+            [btn(f"📣 نشر أول {publish}", f"tp:pub:{span}:{publish}")],
             [btn("⬅️ مدة أخرى", "tp")]]))
+
+    def on_limit(self, ctx, text: str, span: str):
+        """المدير كتب العدد الذي يريد رؤيته."""
+        limit = min(int(text), 9999) if text.isdecimal() else 0
+        if limit < 1:
+            ctx.app.pending[ctx.chat_id] = {"act": "limit", "span": span}
+            ctx.send("❌ " + LIMIT_HELP)
+            return
+        reply = self.show(*self._span(span.split(":")), limit)
+        ctx.send(reply.text, reply.markup)
+
+    @staticmethod
+    def _span(parts: list[str]) -> tuple[date, date]:
+        start, end = (datetime.strptime(p, "%Y%m%d").date() for p in parts)
+        return start, end
 
     def on_range(self, ctx, text: str):
         """المدير كتب مدة مخصصة."""
@@ -202,7 +250,7 @@ class Activity:
             ctx.app.pending[ctx.chat_id] = {"act": "range"}
             ctx.send("❌ لم أفهم التاريخ.\n\n" + CUSTOM_HELP)
             return
-        reply = self.show(start, end, 10)
+        reply = self.show(start, end)
         ctx.send(reply.text, reply.markup)
 
     def on_callback(self, ctx, parts: list[str]) -> Reply:
@@ -212,25 +260,32 @@ class Activity:
         if act == "":
             return self.menu()
         if act == "all":
-            return self.show(self._first_day() or today, today, 20)
+            return self.show(self._first_day() or today, today)
         if act == "d":
-            return self.show(today - timedelta(days=int(parts[2]) - 1), today, 10)
+            return self.show(today - timedelta(days=int(parts[2]) - 1), today)
         if act == "y":
-            return self.show(today - timedelta(days=1), today - timedelta(days=1), 10)
+            return self.show(today - timedelta(days=1), today - timedelta(days=1))
         if act == "c":
             ctx.app.pending[ctx.chat_id] = {"act": "range"}
             return Reply(CUSTOM_HELP)
-        start, end = (datetime.strptime(p, "%Y%m%d").date() for p in parts[2:4])
+        start, end = self._span(parts[2:4])
+        if act == "n":
+            ctx.app.pending[ctx.chat_id] = {"act": "limit", "span": ":".join(parts[2:4])}
+            ctx.send(LIMIT_HELP)
+            return Reply(toast="✏️ اكتب العدد")
         limit = int(parts[4])
+        if act == "v":
+            return self.show(start, end, limit, int(parts[5]))
         if act == "pub":
             return Reply(f"📣 أنشر أفضل {limit} ({range_label(start, end)}) في @{self.group}؟\n"
                          "سيصل إشعار لكل عضو في القائمة.",
                          kb([[btn("✅ نشر", ":".join(["tp", "go", *parts[2:5]]), GREEN),
-                              btn("✖️ إلغاء", "tp")]]))
+                              btn("✖️ إلغاء", f"tp:v:{':'.join(parts[2:5])}:0")]]))
         if act == "go":
             try:
-                self.app.api.call("sendMessage", chat_id="@" + self.group, parse_mode="HTML",
-                                  text=self._result(start, end, limit, public=True))
+                for text in self._pages(start, end, limit, public=True):
+                    self.app.api.call("sendMessage", chat_id="@" + self.group, parse_mode="HTML",
+                                      text=text)
             except TelegramError as e:
                 return Reply(f"❌ لم أستطع النشر: {e.description}", kb([[btn("⬅️ رجوع", "tp")]]))
             return Reply("✅ نُشرت النتائج في القروب.", kb([[btn("⬅️ مدة أخرى", "tp")]]))

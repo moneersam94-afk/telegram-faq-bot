@@ -882,7 +882,8 @@ class TestActivity(unittest.TestCase):
         out = api.last("sendMessage")
         self.assertIn("6 نقاط", out["text"])
         self.assertNotIn("عضو900", out["text"])
-        pub = buttons(out["reply_markup"])[0]["callback_data"]
+        pub = next(b["callback_data"] for b in buttons(out["reply_markup"])
+                   if b["callback_data"].startswith("tp:pub"))
         self.assertEqual(pub, "tp:pub:20261228:20261228:10")
 
         sent = len(api.of("sendMessage"))
@@ -893,13 +894,59 @@ class TestActivity(unittest.TestCase):
         self.assertEqual(posted["chat_id"], "@WealthExcelWORLDCommunity")
         self.assertIn('<a href="tg://user?id=1">&lt;b&gt;أحمد</a>', posted["text"])
 
+    def test_any_count_full_list_and_pages(self):
+        api = self.app.api
+        for uid in range(1, 46):                      # 45 بنقاط
+            self.good(uid, 1 + uid % 3)
+        self.say(77, "هلا")                           # شارك بلا نقاط
+        span = "20261228:20261228"
+        edit = lambda data: (handle_update(cb(data, uid=ADMIN), self.app),
+                             api.last("editMessageText"))[1]
+        labels = lambda m: [b["text"] for b in buttons(m["reply_markup"])]
+        members = lambda m: m["text"].count("💬 الرسائل")
+
+        view = edit(f"tp:v:{span}:10:0")
+        self.assertEqual(members(view), 10)
+        self.assertIn("✅ أول 10", labels(view))
+        self.assertNotIn("▶️ التالي", labels(view))
+
+        full = edit(f"tp:v:{span}:0:0")               # الكل: 46 في 3 صفحات
+        self.assertIn("كل المشاركين (46)", full["text"])
+        self.assertEqual(members(full), 20)
+        self.assertIn("✅ 👥 الكل", labels(full))
+        last = edit(f"tp:v:{span}:0:2")
+        self.assertEqual(members(last), 6)
+        self.assertIn("46. عضو77 (@u77): 0 نقطة", last["text"])
+        self.assertNotIn("▶️ التالي", labels(last))
+        self.assertEqual(members(edit(f"tp:v:{span}:0:99")), 6)  # صفحة لم تعد موجودة
+
+        handle_update(cb(f"tp:n:{span}", uid=ADMIN), self.app)   # عدد يكتبه المدير
+        for bad in ("كثير", "0", "-5"):
+            handle_update(msg(bad, uid=ADMIN), self.app)
+            self.assertIn("❌", api.last("sendMessage")["text"])
+        handle_update(msg("٣٥", uid=ADMIN), self.app)
+        out = api.last("sendMessage")
+        self.assertIn("أفضل 35", out["text"])
+        self.assertIn("صفحة 1 من 2", out["text"])
+        self.assertIn("✅ أول 35", labels(out))
+        self.assertIn("📣 نشر أول 35", labels(out))
+        self.assertIn("📣 نشر أول 50", labels(full))             # الكل لا يُنشر كله
+
+        n = len(api.of("sendMessage"))
+        handle_update(cb(f"tp:go:{span}:35", uid=ADMIN), self.app)
+        posted = api.of("sendMessage")[n:]
+        self.assertEqual([members(p) for p in posted], [20, 15])
+        for m in (view, full, last, out):
+            for b in buttons(m["reply_markup"]):
+                self.assertLessEqual(len(b["callback_data"].encode()), 64)
+
     def test_top20_fits_in_one_message_and_old_days_are_dropped(self):
         for uid in range(1, 30):
             self.say(uid, "رسالة طويلة فيها كلام")
             self.app.store.data["members"][str(uid)] = {"n": "ن" * 128, "u": "u" * 32}
         d = self.T0.date()
         for public in (False, True):
-            text = self.act._result(d, d, 20, public)
+            text, = self.act._pages(d, d, 20, public)
             self.assertLess(len(text), 4096)
             self.assertIn("20.", text)
         self.good(1, 1, day=90)
@@ -1020,7 +1067,7 @@ class TestInvites(unittest.TestCase):
                 "chat": {"id": GROUP, "type": "supergroup", "username": "WealthExcelWORLDCommunity"},
                 "from": {"id": uid, "first_name": f"عضو{uid}"}}}, self.app)
         d = self.DAY.date()
-        text = self.app.activity._result(d, d, 10)
+        text, = self.app.activity._pages(d, d, 10)
         self.assertIn("🥇 عضو1: 2.5 نقطة\n💬 الرسائل 1 · 📸 الصور 0 · 👥 الدعوات المستقرة 3", text)
         self.assertNotIn("عضو900", text)
         self.assertIn("الرسائل 2 · المشاركون 2", text)

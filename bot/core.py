@@ -387,6 +387,8 @@ def _on_message(msg: dict, app: App) -> None:
                 admin.confirm_send(ctx, msg, state["to"])
             elif state["act"] == "range" and ctx.is_admin:
                 app.activity.on_range(ctx, text)
+            elif state["act"] == "limit" and ctx.is_admin:
+                app.activity.on_limit(ctx, text, state["span"])
             elif state["act"] == "reply":
                 admin.forward_reply(ctx, msg)
             return
