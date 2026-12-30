@@ -82,6 +82,7 @@ def restore_state(store, file_id: str) -> str:
         clean["invites"] = {str(int(i)): [str(int(by)), date.fromisoformat(d).isoformat(), int(alive)]
                             for i, (by, d, alive) in (data.get("invites") or {}).items()}
         clean["known"] = {str(int(i)): 1 for i in (data.get("known") or {})}
+        clean["excluded"] = {str(int(i)): 1 for i in (data.get("excluded") or {})}
         clean["links"] = {str(int(i)): str(v) for i, v in (data.get("links") or {}).items()}
     except (TelegramError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         print("restore failed:", type(e).__name__, flush=True)

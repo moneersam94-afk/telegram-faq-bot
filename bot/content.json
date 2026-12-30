@@ -226,7 +226,8 @@
     "min_words": 3,
     "cooldown_seconds": 180,
     "message_cap": 20,
-    "photo_points": 5
+    "photo_points": 5,
+    "repeat_days": 7
   },
   "invites": {
     "title": "🔗 رابط دعوتي",

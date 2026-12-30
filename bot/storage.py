@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import threading
 import time
@@ -20,7 +21,7 @@ FILE_NAME = "wealth_bot_state.json"
 CAPTION = ("🗄 نسخة بيانات البوت (مشتركو المنبه وإعداداتهم).\n"
            "تتحدث تلقائيًا. لا تحذف هذه الرسالة ولا تلغِ تثبيتها.")
 SECTIONS = ("subs", "users", "fired", "groups", "activity", "members",
-            "invites", "known", "links", "backups")
+            "invites", "known", "links", "backups", "prints", "excluded")
 # shortcut: عدّاد التفاعل يعيد رفع الملف كاملًا كل 5 دقائق، انقله لملف منفصل إذا تجاوز الملف 1MB
 LAZY_SECONDS = 300
 ALERT_AFTER = 120  # ثوانٍ من فشل الحفظ قبل تنبيه المدير
@@ -80,7 +81,10 @@ class Store:
 
     def read_file(self, file_id: str) -> dict:
         info = self.api.call("getFile", file_id=file_id)
-        return json.loads(self.api.download(info["file_path"]).decode("utf-8"))
+        raw = self.api.download(info["file_path"])
+        if raw[:2] == b"\x1f\x8b":  # النسخ القديمة غير مضغوطة
+            raw = gzip.decompress(raw)
+        return json.loads(raw.decode("utf-8"))
 
     def _read(self):
         if self.remote:
@@ -135,7 +139,8 @@ class Store:
 
     def _upload(self, name: str, payload: bytes, caption: str, msg_id: int | None) -> int:
         """يستبدل ملف الرسالة msg_id، أو يرسل رسالة جديدة. يرجع رقم الرسالة."""
-        file = (name, payload, "application/json")
+        # مضغوط: يُرفع مئات المرات يوميًا، والضغط يوفر معظم استهلاك الشبكة
+        file = (name, gzip.compress(payload), "application/json")
         if msg_id:
             try:
                 self.api.call_files(

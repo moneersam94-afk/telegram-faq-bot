@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import time
 import urllib.error
@@ -9,6 +10,8 @@ import urllib.request
 import uuid
 
 API_BASE = "https://api.telegram.org"
+# لم يتم الاتصال أصلًا، فإعادة المحاولة لا تكرر الرسالة
+NOT_CONNECTED = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED)
 SEND_DELAY = 0.05  # بين رسائل الإرسال الجماعي (حد تلجرام ≈ 30 رسالة في الثانية)
 
 
@@ -61,6 +64,15 @@ class TelegramAPI:
             return resp.read()
 
     def _post(self, method: str, body: bytes, ctype: str):
+        for attempt in range(3):
+            try:
+                return self._post_once(method, body, ctype)
+            except urllib.error.URLError as e:
+                if attempt == 2 or getattr(e.reason, "errno", None) not in NOT_CONNECTED:
+                    raise
+                time.sleep(0.5)
+
+    def _post_once(self, method: str, body: bytes, ctype: str):
         req = urllib.request.Request(f"{API_BASE}/bot{self._token}/{method}", data=body,
                                      headers={"Content-Type": ctype})
         try:

@@ -1,7 +1,9 @@
 """اختبارات بدون إنترنت: python -m unittest discover tests"""
 
 import copy
+import gzip
 import json
+import random
 import sys
 import time
 import unittest
@@ -805,9 +807,15 @@ class TestActivity(unittest.TestCase):
             m["text"] = text
         handle_update({"update_id": self.n, "message": m}, self.app)
 
+    def fresh(self, words=4):
+        """نص جديد لا يشبه أي نص سابق."""
+        self.k = getattr(self, "k", 0) + 1
+        code = "".join("ابتثجحخدذر"[int(d)] for d in str(self.k))
+        return " ".join(code + c + "ك" for c in "سشصضطظعغفقلمن"[:words])
+
     def good(self, uid, count, day=0):
         for i in range(count):
-            self.say(uid, f"رسالة مفيدة رقمها كذا {'اب' * (i + 1)}", self.T0 + timedelta(days=day, minutes=3 * i))
+            self.say(uid, self.fresh(), self.T0 + timedelta(days=day, minutes=3 * i))
 
     def points(self, days=1):
         d = self.T0.date()
@@ -940,6 +948,55 @@ class TestActivity(unittest.TestCase):
             for b in buttons(m["reply_markup"]):
                 self.assertLessEqual(len(b["callback_data"].encode()), 64)
 
+    def test_copy_paste_does_not_count(self):
+        at = lambda day, n: self.T0 + timedelta(days=day, minutes=3 * n)
+        article = ("ان النجاح في هذا المجال يحتاج الى صبر طويل ومتابعة يومية "
+                   "وعدم التسرع في اتخاذ القرارات المهمة مهما كانت الظروف صعبة")
+        self.say(1, article, at(0, 0))
+        self.say(1, article + " 🔥🔥", at(0, 1))                      # إيموجي
+        self.say(1, article.replace("طويل", "كبير"), at(0, 2))       # كلمة واحدة
+        self.say(1, "يا شباب " + article, at(0, 3))                  # مقدمة
+        self.say(1, article, at(3, 0))                               # بعد 3 أيام
+        self.say(2, article, at(0, 5))                               # عضو آخر نسخها
+        self.assertEqual(self.points(4), {1: 1})
+        self.say(1, article, at(7, 0))                               # بعد أسبوع
+        self.assertEqual(self.points(8), {1: 2})
+
+        self.say(3, "صباح الخير يا جماعة", at(8, 0))                  # تحية قصيرة: لكل عضو
+        self.say(4, "صباح الخير يا جماعة", at(8, 0))
+        self.say(3, "كيف كانت صفقتكم اليوم يا شباب", at(8, 1))        # كلام مختلف
+        self.assertEqual({k: v for k, v in self.points(9).items() if k > 2}, {3: 2, 4: 1})
+        self.assertNotIn("النجاح", json.dumps(self.app.store.data, ensure_ascii=False))
+
+    def test_different_texts_are_not_confused(self):
+        words = "سوق ذهب صفقة ربح خسارة هدف خطة وقت شمعة اتجاه دعم مقاومة صبر قرار فرصة".split()
+        texts = [" ".join(random.Random(i).sample(words, 9)) for i in range(200)]
+        self.app.activity.cfg["message_cap"] = 999
+        for i, t in enumerate(texts):
+            self.say(1, t, self.T0 + timedelta(minutes=3 * i))
+        self.assertGreater(self.points()[1], 190)
+
+    def test_exclude_member_and_bring_back(self):
+        api = self.app.api
+        self.good(1, 5), self.good(2, 3)
+        span = "20261228:20261228"
+        send = lambda t: (handle_update(msg(t, uid=ADMIN), self.app), api.last("sendMessage"))[1]
+        press = lambda d: handle_update(cb(d, uid=ADMIN), self.app)
+        press(f"tp:x:{span}")
+        self.assertIn("لم أجد", send("99")["text"])
+        self.assertIn("عضو1", send("1")["text"])            # رقم الترتيب
+        self.assertEqual(self.points(), {1: 5, 2: 3})       # لا شيء قبل التأكيد
+        press("tp:ban:1")
+        self.assertEqual(self.points(), {2: 3})
+        press(f"tp:x:{span}")
+        self.assertIn("عضو2", send("@U2")["text"])          # يوزر
+        press("tp")
+        self.assertIn("المستبعدون (1)", json.dumps(api.last("editMessageText"), ensure_ascii=False))
+        handle_update(cb("tp:unban:1"), self.app)           # غير المدير
+        self.assertEqual(self.points(), {2: 3})
+        press("tp:unban:1")
+        self.assertEqual(self.points(), {1: 5, 2: 3})
+
     def test_top20_fits_in_one_message_and_old_days_are_dropped(self):
         for uid in range(1, 30):
             self.say(uid, "رسالة طويلة فيها كلام")
@@ -962,7 +1019,128 @@ class TestActivity(unittest.TestCase):
         store.flush()
         self.assertEqual(len(api.calls), saved)
         store.flush(final=True)
-        self.assertIn(b"2026-12-28", api.uploaded.get("document", api.uploaded.get("file"))[1])
+        blob = api.uploaded.get("document", api.uploaded.get("file"))[1]
+        self.assertIn(b"2026-12-28", gzip.decompress(blob))
+
+
+class TestLongMessages(unittest.TestCase):
+    def setUp(self):
+        self.app = make_app()
+        self.api, self.long = self.app.api, self.app.groups.long
+        handle_update(added_to_group(by=ADMIN), self.app)
+        self.n = 0
+
+    def press(self, data, uid=ADMIN):
+        handle_update(cb(f"gr:{GROUP}:l{data}", uid=uid), self.app)
+
+    def say(self, words, uid=1, key="message", **extra):
+        self.n += 1
+        m = {"message_id": self.n, "date": int(time.time()), "text": " ".join(["كلمة"] * words),
+             "chat": {"id": GROUP, "type": "supergroup", "username": "WealthExcelWORLDCommunity"},
+             "from": {"id": uid, "first_name": "<أحمد>"}, **extra}
+        handle_update({"update_id": self.n, key: m}, self.app)
+
+    def deleted(self):
+        return [p["message_id"] for p in self.api.of("deleteMessage")]
+
+    def notices(self):
+        return [p["text"] for p in self.api.of("sendMessage") if p["chat_id"] == GROUP]
+
+    def test_off_by_default_then_deletes_with_notice(self):
+        self.say(500)
+        self.assertEqual(self.deleted(), [])
+        self.press(":on:1")
+        self.say(50)                                    # على الحد تمامًا: مسموحة
+        self.assertEqual(self.deleted(), [])
+        self.say(51)
+        self.assertEqual(self.deleted(), [3])
+        self.assertIn("50 كلمة", self.notices()[0])
+        self.assertIn("&lt;أحمد&gt;", self.notices()[0])
+        self.long.tick(time.time() + 30)
+        self.assertEqual(self.deleted(), [3])
+        self.long.tick(time.time() + 61)                # التنبيه يُحذف بعد دقيقة
+        self.assertEqual(len(self.deleted()), 2)
+        self.press("")
+        self.assertIn("مخالفات اليوم: 1", self.api.last("editMessageText")["text"])
+
+    def test_edited_message_and_exemptions(self):
+        self.press(":on:1")
+        self.say(80, key="edited_message")
+        self.assertEqual(self.deleted(), [1])
+        before = self.deleted()
+        self.say(80, uid=900)                                                # مشرف
+        self.say(80, uid=ADMIN)                                              # مدير البوت
+        self.say(80, sender_chat={"id": GROUP})                              # مشرف مجهول
+        self.say(80, sender_chat={"id": -5}, is_automatic_forward=True)      # القناة المرتبطة
+        self.say(3, photo=[{}], caption=" ".join(["كلمة"] * 200))            # صورة بتعليق طويل
+        self.assertEqual(self.deleted(), before)
+        self.say(80, sender_chat={"id": -6, "title": "قناة"})                # عضو باسم قناته
+        self.assertEqual(len(self.deleted()), len(before) + 2)               # الرسالة والتنبيه السابق
+
+    def test_never_deletes_when_admins_are_unknown(self):
+        self.press(":on:1")
+
+        def down(p):
+            raise TelegramError("getChatAdministrators", "Internal error", 500)
+        self.api.fail["getChatAdministrators"] = down
+        self.say(80)
+        self.assertEqual(self.deleted(), [])
+
+    def test_count_only_and_silent(self):
+        self.press(":on:1")
+        self.press(":act:count")
+        self.say(80)
+        self.assertEqual((self.deleted(), self.notices()), ([], []))
+        row = next(iter(self.app.store.data["activity"].values()))["1"]
+        self.assertEqual(row[:2], [1, 0])               # رسالة ظاهرة بلا نقطة
+        self.press(":act:silent")
+        self.say(80)
+        self.assertEqual((self.deleted(), self.notices()), ([2], []))
+
+    def test_mute_after_three_needs_permission(self):
+        self.press(":on:1")
+        self.press(":mute:1")
+        self.assertIn("حظر المستخدمين", self.api.last("answerCallbackQuery")["text"])
+        self.assertFalse(self.long.settings(GROUP)["mute"])
+        real = self.api.call
+        self.api.call = lambda m, **p: {**real(m, **p), "can_restrict_members": True} \
+            if m == "getChatMember" else real(m, **p)
+        self.press(":mute:1")
+        for _ in range(2):
+            self.say(80)
+        self.assertEqual(self.api.of("restrictChatMember"), [])
+        self.say(80)
+        muted = self.api.last("restrictChatMember")
+        self.assertEqual((muted["user_id"], muted["permissions"]), (1, {"can_send_messages": False}))
+        self.assertAlmostEqual(muted["until_date"], time.time() + 3600, delta=5)
+        self.assertIn("بعد ساعة", self.notices()[-1])
+
+    def test_custom_limit_and_admin_only(self):
+        self.press(":ask")
+        for bad in ("كثير", "2", "5000"):
+            handle_update(msg(bad, uid=ADMIN), self.app)
+            self.assertIn("❌", self.api.last("sendMessage")["text"])
+        handle_update(msg("٤٠", uid=ADMIN), self.app)
+        self.assertIn("الحد: 40 كلمة", self.api.last("sendMessage")["text"])
+        self.press(":on:1", uid=42)
+        self.assertFalse(self.long.settings(GROUP)["on"])
+        handle_update(cb(f"gr:{GROUP}", uid=ADMIN), self.app)
+        self.assertIn("📏 الرسائل الطويلة: ❌",
+                      json.dumps(self.api.last("editMessageText"), ensure_ascii=False))
+
+
+class TestTelegram(unittest.TestCase):
+    def test_retries_only_when_never_connected(self):
+        import errno
+        import urllib.error
+        from unittest import mock
+        api = bot.telegram.TelegramAPI("1:x")
+        for code, tries in ((errno.ENETUNREACH, 3), (errno.ETIMEDOUT, 1)):
+            err = urllib.error.URLError(OSError(code, "x"))
+            with mock.patch.object(api, "_post_once", side_effect=err) as once, \
+                    mock.patch("time.sleep"), self.assertRaises(urllib.error.URLError):
+                api.call("sendMessage")
+            self.assertEqual(once.call_count, tries)
 
 
 class TestServer(unittest.TestCase):

@@ -16,6 +16,7 @@ from bot import telegram
 from bot.alarm import GRACE, WEEKDAYS, clock, until_label
 from bot.telegram import TelegramError
 from bot.ui import BLUE, RED, Reply, btn, kb, url_btn
+from bot.longmsg import LongMessages
 from bot.welcome import Welcome
 
 UTC = timezone.utc
@@ -42,6 +43,7 @@ class Groups:
     def __init__(self, app):
         self.app = app
         self.welcome = Welcome(app)
+        self.long = LongMessages(app)
 
     @property
     def alarm(self):
@@ -197,6 +199,7 @@ class Groups:
     def tick(self, now: datetime):
         store, alarm = self.store, self.alarm
         self.welcome.tick(now.timestamp())
+        self.long.tick(now.timestamp())
         if not any(g.get("on", True) for g in store.groups().values()):
             return
         ts = now.timestamp()
@@ -310,6 +313,8 @@ class Groups:
         welcome = g.get("welcome", True)
         rows = [[btn("⏸ إيقاف التنبيهات" if on else "▶️ تفعيل التنبيهات", f"gr:{cid}:t")],
                 [btn("👋 إيقاف الترحيب" if welcome else "👋 تفعيل الترحيب", f"gr:{cid}:w")],
+                [btn(f"📏 الرسائل الطويلة: {'✅' if self.long.settings(cid)['on'] else '❌'}",
+                     f"gr:{cid}:l")],
                 [btn("🧪 رسالة تجريبية", f"gr:{cid}:x")],
                 [btn("🚪 إخراج البوت من القروب", f"gr:{cid}:rm", RED)],
                 [btn("⬅️ القروبات", "gr")]]
@@ -331,6 +336,8 @@ class Groups:
         if act == "w":
             self.store.set_group(cid, {**g, "welcome": not g.get("welcome", True)})
             return self.detail(cid, toast="✅ تم الحفظ")
+        if act == "l":
+            return self.long.on_callback(ctx, cid, parts[3:])
         if act == "x":
             ev = self.alarm.events[0]
             now = datetime.now(UTC)

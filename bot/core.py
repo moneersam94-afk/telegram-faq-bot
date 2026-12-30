@@ -20,7 +20,8 @@ from bot.telegram import TelegramAPI, TelegramError  # noqa: F401  (يُستور
 from bot.ui import BLUE, GREEN, RED, Ctx, Reply, btn, home_row, kb, url_btn
 
 CONTENT_PATH = Path(__file__).with_name("content.json")
-ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member", "chat_member"]
+ALLOWED_UPDATES = ["message", "callback_query", "my_chat_member", "chat_member",
+                   "edited_message"]
 
 
 # ------------------------------------------------------------------ content
@@ -364,7 +365,11 @@ def handle_update(update: dict, app: App) -> None:
             _on_message(msg, app)  # يرد على الأسئلة في المحادثات الخاصة فقط
         elif chat_type in GROUP_TYPES:
             app.groups.on_group_message(msg)
-            app.activity.record(msg)
+            app.activity.record(msg, long=app.groups.long.check(msg))
+    elif update.get("edited_message"):  # رسالة قصيرة عُدّلت إلى نص طويل
+        msg = update["edited_message"]
+        if (msg.get("chat") or {}).get("type") in GROUP_TYPES:
+            app.groups.long.check(msg)
 
 
 def _on_message(msg: dict, app: App) -> None:
@@ -389,6 +394,10 @@ def _on_message(msg: dict, app: App) -> None:
                 app.activity.on_range(ctx, text)
             elif state["act"] == "limit" and ctx.is_admin:
                 app.activity.on_limit(ctx, text, state["span"])
+            elif state["act"] == "exclude" and ctx.is_admin:
+                app.activity.on_exclude(ctx, text, state["span"])
+            elif state["act"] == "long" and ctx.is_admin:
+                app.groups.long.on_limit(ctx, text, state["cid"])
             elif state["act"] == "reply":
                 admin.forward_reply(ctx, msg)
             return
