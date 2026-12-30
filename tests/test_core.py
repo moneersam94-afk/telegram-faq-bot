@@ -1073,10 +1073,22 @@ class TestLongMessages(unittest.TestCase):
         self.say(80, uid=ADMIN)                                              # مدير البوت
         self.say(80, sender_chat={"id": GROUP})                              # مشرف مجهول
         self.say(80, sender_chat={"id": -5}, is_automatic_forward=True)      # القناة المرتبطة
-        self.say(3, photo=[{}], caption=" ".join(["كلمة"] * 200))            # صورة بتعليق طويل
+        self.say(3, text=None, photo=[{}])                                   # صورة بلا نص
+        self.say(3, text=None, photo=[{}], caption="صفقة اليوم")             # صورة بنص قصير
         self.assertEqual(self.deleted(), before)
         self.say(80, sender_chat={"id": -6, "title": "قناة"})                # عضو باسم قناته
         self.assertEqual(len(self.deleted()), len(before) + 2)               # الرسالة والتنبيه السابق
+
+    def test_long_caption_counts_as_long_message(self):
+        self.press(":on:1")
+        self.press(":act:silent")
+        long = " ".join(["word"] * 80)
+        self.say(0, text=None, photo=[{}], caption=long)
+        self.say(0, text=None, video={}, caption=long)
+        self.say(0, text=None, photo=[{}], caption=long, key="edited_message")
+        self.assertEqual(self.deleted(), [1, 2, 3])
+        row = next(iter(self.app.store.data["activity"].values()))["1"]
+        self.assertEqual(row[1], 0)                     # لا نقطة للنص
 
     def test_never_deletes_when_admins_are_unknown(self):
         self.press(":on:1")

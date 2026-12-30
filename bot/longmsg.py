@@ -2,7 +2,8 @@
 
 إعدادات القروب: long = {on, limit, act: count|silent|warn, mute}
 عدّاد اليوم:    long_day = [اليوم، عدد المخالفات، {العضو: مخالفاته}]
-متوقف في كل قروب حتى يشغّله المدير. لا يمس المشرفين ولا الصور ولا منشورات القناة المرتبطة.
+متوقف في كل قروب حتى يشغّله المدير. يشمل النص المرفق مع الصور والفيديو.
+لا يمس المشرفين ولا منشورات القناة المرتبطة.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ class LongMessages:
 
     def check(self, msg: dict) -> bool:
         """True إذا كانت الرسالة طويلة وممنوعة في هذا القروب (فلا تُحسب)، وينفّذ الإجراء."""
-        cid, text = msg["chat"]["id"], msg.get("text") or ""
+        cid, text = msg["chat"]["id"], msg.get("text") or msg.get("caption") or ""
         s = self.settings(cid)
         if not s["on"] or len(text.split()) <= s["limit"]:
             return False
@@ -143,7 +144,7 @@ class LongMessages:
                 f"الحد: {s['limit']} كلمة\nالإجراء: {ACTIONS[s['act']]}\n"
                 f"كتم من يكرر {STRIKES} مرات في اليوم: {'ساعة' if s['mute'] else 'لا'}\n"
                 f"مخالفات اليوم: {self._today(cid)[1]}\n\n"
-                "لا يشمل المشرفين ولا الصور.")
+                "يشمل النص المرفق مع الصور والفيديو، ولا يشمل المشرفين.")
         rows = [[btn("⏸ إيقاف", f"{base}:on:0", RED) if s["on"]
                  else btn("▶️ تشغيل", f"{base}:on:1", GREEN)],
                 [pick(f"{n} كلمة", s["limit"] == n, f"lim:{n}") for n in LIMITS],
