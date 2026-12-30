@@ -59,7 +59,7 @@ class LongMessages:
                 return True
         muted = s["mute"] and not sender and strikes >= STRIKES and self._mute(cid, user["id"])
         if s["act"] == "warn" or muted:
-            self._notice(cid, user, sender, s["limit"], muted)
+            self._notice(cid, user, sender, muted)
         return True
 
     def _is_admin(self, cid: int, uid) -> bool:
@@ -96,14 +96,15 @@ class LongMessages:
             return False
         return True
 
-    def _notice(self, cid: int, user: dict, sender: dict | None, limit: int, muted: bool):
+    def _notice(self, cid: int, user: dict, sender: dict | None, muted: bool):
+        # بدون ذكر الحد، حتى لا يكتب المخالف تحته بكلمة واحدة
         if sender:
             name = html.escape(sender.get("title") or "صديقنا", quote=False)
         else:
             name = (f'<a href="tg://user?id={user["id"]}">'
                     f'{html.escape(user.get("first_name") or "صديقنا", quote=False)}</a>')
         text = (f"🔇 يا {name}، تكررت رسائلك الطويلة اليوم، وستقدر تكتب بعد ساعة 🙏" if muted else
-                f"📏 يا {name}، رسالتك أطول من المسموح ({limit} كلمة). اختصرها وأرسلها من جديد 🙏")
+                f"📏 يا {name}، رسالتك طويلة، اختصرها وأرسلها من جديد 🙏")
         try:
             sent = self.app.api.call("sendMessage", chat_id=cid, text=text, parse_mode="HTML",
                                      disable_notification=True)

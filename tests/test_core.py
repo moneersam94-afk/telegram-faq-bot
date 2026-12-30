@@ -1054,7 +1054,8 @@ class TestLongMessages(unittest.TestCase):
         self.assertEqual(self.deleted(), [])
         self.say(51)
         self.assertEqual(self.deleted(), [3])
-        self.assertIn("50 كلمة", self.notices()[0])
+        self.assertIn("رسالتك طويلة", self.notices()[0])
+        self.assertNotIn("50", self.notices()[0])  # الحد لا يُكشف للأعضاء
         self.assertIn("&lt;أحمد&gt;", self.notices()[0])
         self.long.tick(time.time() + 30)
         self.assertEqual(self.deleted(), [3])
