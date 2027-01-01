@@ -26,14 +26,17 @@ OPTIONS = {
     "mode": ("🎛 طريقة الاختبار", [("sync", "👥 نفس السؤال للجميع معًا (الأقوى)"),
                                  ("wait", "🔀 ترتيب مختلف، بلا تخطٍّ"),
                                  ("fast", "⚡ ترتيب مختلف، ينتقل بعد الإجابة")], None),
-    "dur": ("⌛ مدة الاختبار بالدقائق", [(0, "تلقائي (حسب الأسئلة)"), (60, "ساعة"), (180, "3 ساعات"),
-                                      (1440, "يوم كامل")], (1, 10080)),
+    "dur": ("⌛ مدة الاختبار بالدقائق", [(0, "🔗 مرتبطة بوقت الأسئلة"), (5, "5 دقائق"), (10, "10 دقائق"),
+                                      (30, "30 دقيقة"), (60, "ساعة"), (1440, "يوم كامل")], (1, 10080)),
     "join": ("🚪 باب الدخول يُغلق بعد البدء بـ", [(1, "دقيقة"), (2, "دقيقتين"), (5, "5 دقائق"),
                                            (0, "مفتوح حتى النهاية")], (1, 1440)),
     "lvl": ("📊 الصعوبة", [("mix", "متنوعة (أغلبها متوسط وصعب)"), ("1", "سهل"), ("2", "متوسط"),
                           ("3", "صعب")], None),
     "who": ("👥 المشاركون", [("group", "أعضاء القروبات فقط"), ("all", "أي شخص")], None),
     "diff": ("🔀 أسئلة مختلفة لكل عضو", [(0, "لا"), (1, "نعم (يستهلك ضعف الأسئلة)")], None),
+    # الحد 720 ساعة = quiz.DETAILS_DAYS: بعدها تُحذف تفاصيل المشاركين
+    "frz": ("🧊 تجميد المشاركين بالساعات", [(0, "بدون تجميد"), (24, "يوم"), (72, "3 أيام"), (168, "أسبوع"),
+                                         (720, "30 يومًا")], (1, 720)),
     "v_score": ("🎯 العضو يرى نقاطه", [("end", "بعد آخر سؤال"), ("close", "بعد الإغلاق"),
                                      ("ok", "بعد اعتمادك"), ("no", "لا تظهر")], None),
     "v_rank": ("🏅 العضو يرى ترتيبه", [(1, "نعم"), (0, "لا")], None),
@@ -89,8 +92,9 @@ class QuizAdmin:
     @staticmethod
     def value(s: dict, key: str) -> str:
         names = {str(v): label for v, label in OPTIONS[key][1]}
-        unit = {"n": "", "sec": " ثانية", "dur": " دقيقة", "join": " دقيقة", "v_win": ""}.get(key, "")
-        return names.get(str(s[key]), f"{s[key]}{unit}")
+        unit = {"n": "", "sec": " ثانية", "dur": " دقيقة", "join": " دقيقة", "frz": " ساعة", "v_win": ""}.get(key, "")
+        now = s.get(key, 0)
+        return names.get(str(now), f"{now}{unit}")
 
     # ---------------------------------------------------------------- pages
 
@@ -124,24 +128,25 @@ class QuizAdmin:
         s = q["s"]
         cats = "، ".join(CATS[c] for c in s["cats"]) or "كل المجالات"
         lines = [f"🔢 الأسئلة: {s['n']} · ⏱ {s['sec']} ثانية لكل سؤال",
-                 f"🎛 {self.value(s, 'mode')}", f"⌛ المدة: {secs_label(duration(s))}",
+                 f"🎛 {self.value(s, 'mode')}", f"⌛ المدة: {secs_label(duration(s))} ({'ثابتة' if s['dur'] else 'مرتبطة بوقت الأسئلة'})",
                  f"🚪 باب الدخول: {'يُغلق بعد ' if s['join'] else ''}{self.value(s, 'join')}",
-                 f"📚 {cats}", f"📊 الصعوبة: {self.value(s, 'lvl')}", f"👥 {self.value(s, 'who')}"]
+                 f"📚 {cats}", f"📊 الصعوبة: {self.value(s, 'lvl')}", f"👥 {self.value(s, 'who')}",
+                 f"🧊 تجميد المشاركين: {self.value(s, 'frz')}"]
         if s["mode"] != "sync":
             lines.append(f"🔀 أسئلة مختلفة لكل عضو: {'نعم' if s['diff'] else 'لا'}")
         return "\n".join(lines)
 
     def _draft(self, q: dict, toast=None) -> Reply:
         c, sync = q["c"], q["s"]["mode"] == "sync"
-        opt = lambda key: btn(OPTIONS[key][0].split(" بالدقائق")[0].split(" يُغلق")[0], f"qz:{c}:s:{key}")
+        opt = lambda key: btn(re.split(" بالدقائق| بالساعات| يُغلق", OPTIONS[key][0])[0], f"qz:{c}:s:{key}")
         return Reply(
             f"📝 {q['s']['name']}\n\n{self._summary(q)}\n\nاضغط على أي إعداد لتغييره، ثم حدد الموعد 👇", kb([
                 [btn("✏️ الاسم", f"qz:{c}:w:name"), opt("n")],
                 [opt("sec"), opt("mode")],
-                [opt("join")] if sync else [opt("dur"), opt("join")],
+                [opt("dur"), opt("join")],
                 [btn("📚 المجالات", f"qz:{c}:cats"), opt("lvl")],
                 [opt("who"), btn("👁 ظهور النتائج", f"qz:{c}:vis")],
-                [] if sync else [opt("diff")],
+                [opt("frz")] if sync else [opt("frz"), opt("diff")],
                 [btn("🛡 حماية قصوى", f"qz:{c}:max", BLUE), btn("💾 حفظ كقالب", f"qz:{c}:tpl")],
                 [btn("📅 حدد الموعد", f"qz:{c}:time", GREEN)],
                 [btn("🗑 حذف", f"qz:{c}:del", RED), btn("⬅️ رجوع", "qz")]]), toast)
@@ -198,6 +203,8 @@ class QuizAdmin:
         elif q["st"] == "done":
             out.append([btn("📣 نشر الفائزين في القروبات", f"qz:{c}:gr")])
             out.append([btn("👁 ظهور النتائج", f"qz:{c}:vis")])
+        if q["s"].get("frz"):
+            out.append([btn(f"🧊 التجميد: {self.value(q['s'], 'frz')}", f"qz:{c}:s:frz")])
         out.append([btn("💾 حفظ إعداداته كقالب", f"qz:{c}:tpl")])
         out.append([btn("⬅️ رجوع", "qz")])
         return Reply("\n".join(lines), kb(out), toast)
@@ -214,14 +221,17 @@ class QuizAdmin:
 
     def _options(self, q: dict, key: str) -> Reply:
         title, options, limits = OPTIONS[key]
-        c, cur = q["c"], str(q["s"][key])
+        c, cur = q["c"], str(q["s"].get(key, 0))
         known = any(str(v) == cur for v, _ in options)
         rows = [[btn(("✅ " if str(v) == cur else "") + label, f"qz:{c}:v:{key}:{v}")] for v, label in options]
         if limits:
             rows.append([btn("✏️ عدد آخر" if known else f"✅ {cur}", f"qz:{c}:w:{key}")])
         rows.append([btn("⬅️ رجوع", f"qz:{c}:vis" if key in VISIBILITY else f"qz:{c}")])
         notes = {"mode": "«نفس السؤال للجميع» يمنع الاستفادة من جوال ثانٍ أو من صديق سبقك. والخيارات مخلوطة دائمًا.",
-                 "join": "من يدخل متأخرًا يخسر الأسئلة التي فاتته."}
+                 "join": "من يدخل متأخرًا يخسر الأسئلة التي فاتته.",
+                 "dur": "«مرتبطة بوقت الأسئلة»: عدد الأسئلة × وقت السؤال.\nأو اختر مدة ثابتة يُغلق الاختبار عند انتهائها.",
+                 "frz": "من يجيب في هذا الاختبار لا يشارك في أي اختبار آخر حتى تنتهي المدة، وتبدأ من إغلاقه.\n"
+                        "تستطيع تغييرها أو إلغاءها بعد الاختبار أيضًا."}
         return Reply(f"{title}\n\n{notes.get(key, '')}".strip(), kb(rows))
 
     def _vis(self, q: dict, toast=None) -> Reply:
@@ -249,9 +259,16 @@ class QuizAdmin:
 
     def _confirm(self, q: dict, at: float) -> Reply:
         """ملخص الاختبار وتنبيهاته قبل تثبيت الموعد."""
-        from bot.quiz import duration, when_label
+        from bot.quiz import duration, fit, secs_label, when_label
         s, warn = q["s"], []
-        need = s["n"] * (2 if s["diff"] and s["mode"] != "sync" else 1)
+        if not fit(s):
+            return Reply("❌ مدة الاختبار أقصر من وقت سؤال واحد. زد المدة أو قلل وقت السؤال.",
+                         kb([[btn("⬅️ رجوع", f"qz:{q['c']}")]]))
+        if fit(s) < s["n"]:
+            warn.append(f"⚠️ المدة تكفي {fit(s)} من {s['n']} سؤالًا، فسأجعل عدد الأسئلة {fit(s)}.")
+        elif s["mode"] == "sync" and s["dur"] * 60 > duration(s):
+            warn.append(f"⚠️ الأسئلة تنتهي بعد {secs_label(duration(s))}، فيُغلق الاختبار قبل المدة التي حددتها.")
+        need = fit(s) * (2 if s["diff"] and s["mode"] != "sync" else 1)
         self.quiz.bank.load()
         free = len(self.quiz.bank.free(s["cats"], None if s["lvl"] == "mix" else int(s["lvl"])))
         c = q["c"]
@@ -268,7 +285,7 @@ class QuizAdmin:
             warn.append("⚠️ المدة لا تكفي كل الأسئلة بوقتها الكامل.")
         if s["join"] and s["join"] * 60 >= duration(s):
             warn.append("⚠️ باب الدخول يبقى مفتوحًا حتى نهاية الاختبار.")
-        text = f"📅 {s['name']}\n\n{when_label(at)}\n\n{self._summary(q)}"
+        text = f"📅 {s['name']}\n\n{when_label(at)}\n🏁 ينتهي: {clock(end)}\n\n{self._summary(q)}"
         return Reply(text + ("\n\n" + "\n".join(warn) if warn else "") + "\n\nأثبّت هذا الموعد؟", kb([
             [btn("✅ نعم، ثبّته", f"qz:{c}:go:{int(at)}", GREEN), btn("✖️ لا", f"qz:{c}:time")]]))
 
@@ -382,11 +399,11 @@ class QuizAdmin:
 
     def _set(self, q: dict, key: str, value) -> Reply:
         """يحفظ إعدادًا. إعدادات الأسئلة والوقت تُقفل بعد البدء، وظهور النتائج مفتوح دائمًا."""
-        if key not in VISIBILITY and q["st"] != "draft":
+        if key not in (*VISIBILITY, "frz") and q["st"] != "draft":
             return self.page(q["c"], "لا يمكن تغيير هذا الآن")
         with self.store.lock:
             q["s"][key] = value
-            if key == "dur" and value:
+            if key == "dur" and value and q["s"]["mode"] != "sync":
                 q["s"]["join"] = 0  # مدة طويلة: الدخول مفتوح حتى النهاية
             self._save()
         return self._vis(q, "✅ تم الحفظ") if key in VISIBILITY else self.page(q["c"], "✅ تم الحفظ")
@@ -395,7 +412,7 @@ class QuizAdmin:
         self.app.pending[ctx.chat_id] = {"act": "quiz", "code": q["c"], "key": key}
         ctx.send({"name": "✏️ اكتب اسم الاختبار (حتى 60 حرفًا).\nللإلغاء: /cancel", "time": TIME_HELP,
                   "who": "👤 اكتب يوزر المشارك مثل @ahmad، أو رقمه في القائمة.\nللإلغاء: /cancel"}.get(key)
-                 or "✏️ اكتب رقمًا من {} إلى {}.\nللإلغاء: /cancel".format(*OPTIONS[key][2]))
+                 or "{}\n\n✏️ اكتب رقمًا من {} إلى {}.\nللإلغاء: /cancel".format(OPTIONS[key][0], *OPTIONS[key][2]))
         return Reply(toast="✏️ اكتب الآن")
 
     def on_text(self, ctx, text: str, state: dict):
@@ -482,7 +499,7 @@ class QuizAdmin:
         return self._quiz_action(ctx, code, q, act, arg, parts)
 
     def _quiz_action(self, ctx, code: str, q: dict, act: str, arg: str, parts: list[str]) -> Reply:
-        from bot.quiz import DEFAULTS, when_label
+        from bot.quiz import DEFAULTS, fit, when_label
         quiz, st = self.quiz, q["st"]
         if act == "":
             return self.page(code)
@@ -521,6 +538,7 @@ class QuizAdmin:
             return self._confirm(q, time.time() + int(arg) * 60)
         if act == "go" and st in ("draft", "wait"):
             with self.store.lock:
+                q["s"]["n"] = fit(q["s"]) or q["s"]["n"]
                 q.update(st="wait", at=max(int(arg), time.time() + 20), made=time.time(), rm=[])
                 quiz.state["last"] = {k: q["s"][k] for k in DEFAULTS}
                 self._save()

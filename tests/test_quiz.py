@@ -305,6 +305,57 @@ class TestQuiz(unittest.TestCase):
         q = self.quiz.get(code)
         self.assertEqual((q["m"]["1"]["f"], q["m"]["2"]["f"]), (1, 0))
 
+    def test_fixed_duration_cuts_questions(self):
+        code = self.new(1, n=20, sec=20, dur=5)
+        q = self.quiz.get(code)
+        self.assertEqual(q["s"]["n"], 15)
+        self.press(f"z:j:{code}", uid=1)
+        self.tick(61)
+        self.assertEqual((len(q["qs"]), q["end"] - q["at"]), (15, 300))
+        self.reply(code, 1)
+        self.tick(305)
+        self.assertEqual(q["st"], "check")
+        self.assertEqual(self.quiz.results(q)[0]["total"], 15)
+        self.press("qz:new")
+        code = next(c for c, x in self.quiz.quizzes.items() if x["st"] == "draft")
+        self.quiz.get(code)["s"].update(n=10, sec=20, dur=30)
+        self.assertIn("قبل المدة", self.press(f"qz:{code}:t:5")["text"])
+        self.quiz.get(code)["s"].update(sec=120, dur=1)
+        self.assertIn("أقصر من وقت سؤال", self.press(f"qz:{code}:t:5")["text"])
+
+    def test_freeze_blocks_participants_until_it_ends(self):
+        first, second = self.new(1, frz=24, n=3), self.new(60, n=3)
+        for uid in (1, 2, ADMIN):
+            self.assertIn("🧊", self.press(f"z:j:{first}", uid=uid)["text"])  # القاعدة ظاهرة قبل المشاركة
+        self.press(f"z:j:{second}", uid=1)  # سجّل في الثاني قبل أن يتجمد
+        self.tick(61)
+        for uid in (1, ADMIN):
+            self.reply(first, uid)  # العضو 2 لم يجب، فلا يُعد مشاركًا
+        self.tick(70)
+        self.assertEqual(self.quiz.get(first)["st"], "check")
+        self.assertIn("شاركت في اختبار سابق", self.press(f"z:j:{second}", uid=1)["text"])
+        for uid in (2, 3, ADMIN):
+            self.assertIn("أنت مسجل", self.press(f"z:j:{second}", uid=uid)["text"])
+        self.tick(3600, step=20)
+        self.assertEqual(set(self.quiz.get(second)["m"]), {"2", "3", str(ADMIN)})
+        self.assertIn("شاركت في اختبار سابق", [p["text"] for p in self.to(1)][-1])
+        later = self.new(1500, n=3)  # موعده بعد انتهاء التجميد: التسجيل من الآن مسموح
+        self.assertIn("أنت مسجل", self.press(f"z:j:{later}", uid=1)["text"])
+        soon = self.new(5, n=3)
+        self.assertIn("شاركت في اختبار سابق", self.press(f"z:j:{soon}", uid=1)["text"])
+        self.press(f"qz:{first}:v:frz:0")  # المدير يلغي التجميد بعد الاختبار
+        self.assertIn("أنت مسجل", self.press(f"z:j:{soon}", uid=1)["text"])
+
+    def test_quiz_saved_before_new_settings_still_works(self):
+        code = self.new(5)
+        del self.quiz.get(code)["s"]["frz"]
+        self.press(f"qz:{code}")
+        self.press(f"z:o:{code}", uid=1)
+        self.quiz._resumed = False
+        self.tick()
+        self.assertEqual(self.quiz.get(code)["s"]["frz"], 0)
+        self.press(f"qz:{code}:tpl")
+
     def test_every_admin_page_and_setting(self):
         self.press("qz:new")
         code = next(iter(self.quiz.quizzes))

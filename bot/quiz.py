@@ -28,7 +28,7 @@ UTC = timezone.utc
 CODE_RE = re.compile(r"^(?:WX[-_ ]?)?([2-9A-HJKMNP-TV-Z]{4})$", re.I)
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
 DEFAULTS = {"name": "اختبار ويلث إكسل", "n": 20, "sec": 20, "mode": "sync", "dur": 0, "join": 2,
-            "cats": [], "lvl": "mix", "who": "group", "diff": 0, "v_score": "end", "v_rank": 1,
+            "cats": [], "lvl": "mix", "who": "group", "diff": 0, "frz": 0, "v_score": "end", "v_rank": 1,
             "v_ans": 1, "v_win": 10, "v_show": "full", "v_pub": "ok"}
 WORKERS = 8
 PACE = 0.04          # بين طلبات الاختبار (حد تلجرام ≈ 30 في الثانية)
@@ -55,9 +55,14 @@ def secs_label(sec: float) -> str:
                                  f"{s} ث" if s else "") if p) or "0 ث"
 
 
+def fit(s: dict) -> int:
+    """عدد الأسئلة التي تكفيها المدة الثابتة في «نفس السؤال للجميع»."""
+    return min(s["n"], s["dur"] * 60 // s["sec"]) if s["mode"] == "sync" and s["dur"] else s["n"]
+
+
 def duration(s: dict) -> int:
     """مدة الاختبار بالثواني."""
-    total = s["n"] * s["sec"]
+    total = fit(s) * s["sec"]
     return total if s["mode"] == "sync" else s["dur"] * 60 or total + 60
 
 
@@ -206,6 +211,7 @@ class Quiz:
     def _resume(self, now: float):
         """بعد إعادة التشغيل: الاختبار الجاري يكمل من مكانه، ومدة التوقف تُضاف لوقته."""
         for code, q in self.quizzes.items():
+            q["s"] = {**DEFAULTS, **q["s"]}  # اختبار أُنشئ قبل إضافة إعداد جديد
             if q["st"] == "live":
                 gap = now - q.get("beat", now)
                 if gap > LOST_AFTER:
@@ -277,6 +283,10 @@ class Quiz:
                 q["at"] = now + (5 if late else 0)  # تأخر السيرفر: يبدأ الوقت من الآن
                 q.update(st="live", end=q["at"] + duration(q["s"]), beat=now,
                          seed=random.SystemRandom().getrandbits(48))
+                # من سجّل ثم شارك في اختبار آخر يجمّده
+                ice = {u: t for u, m in q["m"].items() if not m.get("ad") and (t := self.frozen(u, code, now))}
+                for u in ice:
+                    del q["m"][u]
                 if q["s"]["mode"] == "sync":
                     for m in q["m"].values():
                         m["nx"] = q["at"]
@@ -289,6 +299,8 @@ class Quiz:
         name = html.escape(q["s"]["name"])
 
         def announce():
+            send_many(self.app.api, [int(u) for u in ice], lambda u: (
+                "sendMessage", {"text": self.frozen_text(ice[str(u)])}))
             self.post(code, f"🚀 بدأ «{name}»!\n\nادخل الآن 👇", "▶️ ادخل الاختبار")
             if q["s"]["mode"] != "sync":
                 send_many(self.app.api, people, lambda _: ("sendMessage", {
@@ -645,9 +657,11 @@ class Quiz:
                 "fast": "السؤال ينتقل بعد إجابتك مباشرة"}[s["mode"]]
         join = "يمكنك الدخول حتى نهاية الاختبار" if not s["join"] else \
             f"يُغلق باب الدخول بعد {secs_label(s['join'] * 60)} من البدء"
+        ice = (f"• 🧊 من يشارك هنا لا يشارك في اختبار آخر لمدة {self.admin.value(s, 'frz')}\n"
+               if s.get("frz") else "")
         text = (f"🧠 {s['name']}\n\n📅 {date_label(gmt(q['at']))}، {when}\n"
-                f"❓ {s['n']} سؤالًا، لكل سؤال {s['sec']} ثانية\n\n"
-                f"📌 القواعد:\n• {pace}\n• إجابتك الأولى نهائية\n• محاولة واحدة فقط\n• {join}\n\n")
+                f"❓ {s['n']} سؤالًا، لكل سؤال {s['sec']} ثانية\n⌛ مدة الاختبار: {secs_label(duration(s))}\n\n"
+                f"📌 القواعد:\n• {pace}\n• إجابتك الأولى نهائية\n• محاولة واحدة فقط\n• {join}\n{ice}\n")
         if q["st"] == "wait":
             if m:
                 tail = ("✅ أنت مسجل. يصلك أول سؤال هنا تلقائيًا في الموعد." if s["mode"] == "sync"
@@ -662,6 +676,18 @@ class Quiz:
             return Reply("▶️ اختبارك جارٍ الآن في رسالة السؤال بالأعلى. الوقت لا يتوقف!",
                          kb([[btn("📍 أرسل السؤال هنا", f"z:j:{code}", GREEN)]]))
         return Reply(text + "🔴 الاختبار مفتوح الآن!", kb([[btn("▶️ ابدأ", f"z:j:{code}", GREEN)], home]))
+
+    def frozen(self, uid: str, code: str, at: float) -> float:
+        """موعد انتهاء تجميد العضو إذا كان مجمدًا في الوقت at، وإلا 0. من لم يجب عن شيء لا يُعد مشاركًا."""
+        until = max((q["end"] + q["s"]["frz"] * 3600 for c, q in self.quizzes.items()
+                     if c != code and q["s"].get("frz") and q["st"] in ("live", "check", "done")
+                     and any(a >= 0 for a in q["m"].get(uid, {}).get("a", ()))), default=0)
+        return until if until > at else 0
+
+    @staticmethod
+    def frozen_text(until: float) -> str:
+        return ("🧊 شاركت في اختبار سابق، فلا يمكنك المشاركة في هذا الاختبار.\n"
+                f"تستطيع المشاركة من جديد بعد: {when_label(until)}")
 
     def allowed(self, uid: int) -> bool | None:
         """هل هو عضو في أحد قروبات البوت؟ None إذا تعذّر التحقق."""
@@ -720,6 +746,9 @@ class Quiz:
                         self._busy.discard((code, uid))
                 self._submit(again)
                 return Reply(toast="📍 هذا سؤالك الحالي")
+            ice = self.frozen(uid, code, max(now, q["at"]))
+            if ice and not ctx.is_admin and not (m and m.get("r")):
+                return Reply(self.frozen_text(ice), kb([[btn("🏠 القائمة الرئيسية", "m")]]))
             live = q["st"] == "live"
             late = live and s["join"] and now > q["at"] + s["join"] * 60
             if late and not (m and m.get("r")):
