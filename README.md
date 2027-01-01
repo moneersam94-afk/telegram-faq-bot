@@ -138,7 +138,8 @@ python -m unittest discover tests
 بعد أي تعديل على GitHub اضغط في Render **Manual Deploy → Deploy latest commit**
 (أو اربط حساب GitHub بـ Render من Account Settings → Git ليصير النشر تلقائيًا).
 
-السيرفر يزور نفسه كل 10 دقائق فلا ينام أبدًا، وهذا ضروري حتى تصل تنبيهات المنبه في وقتها.
+السيرفر يزور نفسه كل 10 دقائق حتى لا ينام، وهذا ضروري حتى تصل تنبيهات المنبه في وقتها.
+وإذا أوقفه Render تمامًا، يوقظه مراقب خارجي من GitHub Actions: `.github/workflows/keep-awake.yml`.
 
 ## التشغيل المحلي (اختياري)
 

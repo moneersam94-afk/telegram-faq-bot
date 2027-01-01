@@ -1,0 +1,20 @@
+# يزور البوت من خارج Render: إذا توقف السيرفر تمامًا، لا يستطيع البوت إيقاظ نفسه.
+# إذا فشلت كل المحاولات يفشل التشغيل، فيظهر بعلامة حمراء في صفحة Actions.
+# shortcut: GitHub يوقف الجدولة بعد 60 يومًا بلا أي رفع للمستودع، عندها تُفعّل من صفحة Actions.
+name: keep-awake
+on:
+  schedule:
+    - cron: "7,17,27,37,47,57 * * * *"
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/keep-awake.yml]
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - run: >
+          curl -fsS -m 75 --retry 4 --retry-delay 15 --retry-all-errors
+          -o /dev/null -w "%{http_code} in %{time_total}s\n"
+          https://telegram-faq-bot-9ouv.onrender.com/
