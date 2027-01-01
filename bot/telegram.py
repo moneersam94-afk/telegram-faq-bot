@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import errno
+import http.client
 import json
+import ssl
+import threading
 import time
 import urllib.error
 import urllib.request
 import uuid
 
-API_BASE = "https://api.telegram.org"
+API_HOST = "api.telegram.org"
+API_BASE = f"https://{API_HOST}"
+IDLE_SECONDS = 20  # اتصال أقدم من هذا قد يكون تلجرام أغلقه، فلا نعيد استخدامه
 # لم يتم الاتصال أصلًا، فإعادة المحاولة لا تكرر الرسالة
 NOT_CONNECTED = (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ECONNREFUSED)
 SEND_DELAY = 0.05  # بين رسائل الإرسال الجماعي (حد تلجرام ≈ 30 رسالة في الثانية)
@@ -36,6 +41,13 @@ class TelegramAPI:
             raise ValueError("TELEGRAM_BOT_TOKEN غير موجود")
         self._token = token
         self.timeout = timeout
+        # اتصالات مفتوحة يُعاد استخدامها: فتح اتصال مشفر لكل رسالة بطيء على السيرفر المجاني
+        self._idle: list = []  # [(وقت آخر استخدام، الاتصال)]
+        self._idle_lock = threading.Lock()
+        self._ssl = ssl.create_default_context()
+
+    def _connect(self):
+        return http.client.HTTPSConnection(API_HOST, timeout=self.timeout, context=self._ssl)
 
     def call(self, method: str, **params):
         return self._post(method, json.dumps(params).encode("utf-8"), "application/json")
@@ -72,17 +84,35 @@ class TelegramAPI:
                     raise
                 time.sleep(0.5)
 
-    def _post_once(self, method: str, body: bytes, ctype: str):
-        req = urllib.request.Request(f"{API_BASE}/bot{self._token}/{method}", data=body,
-                                     headers={"Content-Type": ctype})
+    def _post_once(self, method: str, body: bytes, ctype: str, fresh: bool = False):
+        conn, now = None, time.monotonic()
+        with self._idle_lock:
+            while self._idle and not conn and not fresh:
+                used, old = self._idle.pop()
+                if now - used < IDLE_SECONDS:
+                    conn = old
+                else:
+                    old.close()
+        reused = conn is not None
+        conn = conn or self._connect()
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
-                result = json.loads(resp.read().decode("utf-8"))
-        except urllib.error.HTTPError as e:
-            try:
-                result = json.loads(e.read().decode("utf-8"))
-            except Exception:
-                raise TelegramError(method, f"HTTP {e.code}", e.code) from None
+            conn.request("POST", f"/bot{self._token}/{method}", body, {"Content-Type": ctype})
+            resp = conn.getresponse()
+            raw = resp.read()
+        except (OSError, http.client.HTTPException) as e:
+            conn.close()
+            if reused and isinstance(e, ConnectionError):  # تلجرام أغلق الاتصال القديم قبل طلبنا
+                return self._post_once(method, body, ctype, fresh=True)
+            raise urllib.error.URLError(e) from None
+        if resp.will_close:
+            conn.close()
+        else:
+            with self._idle_lock:
+                self._idle.append((time.monotonic(), conn))
+        try:
+            result = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            raise TelegramError(method, f"HTTP {resp.status}", resp.status) from None
         if not result.get("ok"):
             raise TelegramError(method, result.get("description"), result.get("error_code"),
                                 (result.get("parameters") or {}).get("retry_after"))

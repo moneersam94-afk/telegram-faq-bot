@@ -15,6 +15,7 @@ from bot.activity import Activity
 from bot.alarm import Alarm
 from bot.groups import GROUP_TYPES, Groups
 from bot.invites import Invites
+from bot.quiz import Quiz
 from bot.storage import Store
 from bot.telegram import TelegramAPI, TelegramError  # noqa: F401  (يُستورد من هنا أيضًا)
 from bot.ui import BLUE, GREEN, RED, Ctx, Reply, btn, home_row, kb, url_btn
@@ -77,6 +78,7 @@ class App:
         self.groups = Groups(self)
         self.activity = Activity(self)
         self.invites = Invites(self)
+        self.quiz = Quiz(self)
 
 
 # ------------------------------------------------------- Arabic text matching
@@ -182,7 +184,8 @@ def main_menu(app: App, chat_id) -> dict:
     return kb([[btn(alarm_label, "a", None if app.alarm.is_on(chat_id) else GREEN)],
                [btn(c["explanations"]["title"], "e"), btn(c["faq"]["title"], "f")],
                second,
-               [btn(c["invites"]["title"], "inv", BLUE)]])
+               [btn(c["invites"]["title"], "inv", BLUE)],
+               [btn("🧠 الاختبارات", "z", GREEN)] if app.quiz.upcoming() else []])
 
 
 def accounts_reply(c: dict) -> Reply:
@@ -398,6 +401,8 @@ def _on_message(msg: dict, app: App) -> None:
                 app.activity.on_exclude(ctx, text, state["span"])
             elif state["act"] == "long" and ctx.is_admin:
                 app.groups.long.on_limit(ctx, text, state["cid"])
+            elif state["act"] == "quiz" and ctx.is_admin:
+                app.quiz.admin.on_text(ctx, text, state)
             elif state["act"] == "reply":
                 admin.forward_reply(ctx, msg)
             return
@@ -411,6 +416,8 @@ def _on_message(msg: dict, app: App) -> None:
     if text.startswith("/"):
         cmd, _, arg = text.partition(" ")
         reply = _command(ctx, cmd.split("@")[0].lower(), arg.strip(), msg)
+    elif code := app.quiz.find_code(text):
+        reply = app.quiz.open(ctx, code)
     else:
         reply = _answer_text(ctx, text)
     if reply:
@@ -421,6 +428,8 @@ def _command(ctx: Ctx, cmd: str, arg: str, msg: dict):
     c = ctx.app.content
     if cmd == "/start" and arg:  # روابط مباشرة مثل t.me/البوت?start=alarm
         cmd = "/" + arg.lower()
+    if cmd.startswith("/quiz_"):  # رابط الاختبار أو كوده
+        return ctx.app.quiz.open(ctx, cmd[6:].upper())
     if cmd == "/alarm":
         return ctx.app.alarm.panel(ctx.chat_id)
     if cmd == "/faq":
@@ -484,6 +493,10 @@ def _route(ctx: Ctx, data: str) -> Reply:
         return accounts_reply(c)
     if data == "inv":
         return ctx.app.invites.panel(ctx)
+    if head == "z":
+        return ctx.app.quiz.on_callback(ctx, parts)
+    if head == "qz":
+        return ctx.app.quiz.admin.on_callback(ctx, parts)
     if head == "tp":
         return ctx.app.activity.on_callback(ctx, parts)
     if head == "gr":

@@ -25,7 +25,7 @@ def main() -> None:
     api = TelegramAPI(os.environ.get("TELEGRAM_BOT_TOKEN", ""))
     admins = [int(x) for x in re.split(r"[,\s]+", os.environ.get("ADMIN_IDS", ""))
               if x.lstrip("-").isdigit()]
-    store = Store(local_path="state.json")
+    store = Store(api=api, local_path="state.json")
     store.load()
     app = App(api, load_content(), store, admins)
     me = api.call("getMe")
@@ -45,6 +45,7 @@ def main() -> None:
 
     threading.Thread(target=store.run_saver, daemon=True).start()
     threading.Thread(target=app.alarm.run_forever, daemon=True).start()
+    threading.Thread(target=app.quiz.run_forever, daemon=True).start()
     print("البوت يعمل… (Ctrl+C للإيقاف)")
     offset = None
     while True:

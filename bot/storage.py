@@ -21,7 +21,7 @@ FILE_NAME = "wealth_bot_state.json"
 CAPTION = ("🗄 نسخة بيانات البوت (مشتركو المنبه وإعداداتهم).\n"
            "تتحدث تلقائيًا. لا تحذف هذه الرسالة ولا تلغِ تثبيتها.")
 SECTIONS = ("subs", "users", "fired", "groups", "activity", "members",
-            "invites", "known", "links", "backups", "prints", "excluded")
+            "invites", "known", "links", "backups", "prints", "excluded", "quiz")
 # shortcut: عدّاد التفاعل يعيد رفع الملف كاملًا كل 5 دقائق، انقله لملف منفصل إذا تجاوز الملف 1MB
 LAZY_SECONDS = 300
 ALERT_AFTER = 120  # ثوانٍ من فشل الحفظ قبل تنبيه المدير

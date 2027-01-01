@@ -18,6 +18,7 @@ HELP = """👑 أوامر المدير
 /stats  إحصائيات المستخدمين والمشتركين والقروبات
 /groups  إدارة القروبات وتنبيهاتها
 /top  أكثر الأعضاء تفاعلًا ودعوات ونقاطهم لأي مدة تحددها
+/quiz  إنشاء الاختبارات وإدارتها ونتائجها
 /broadcast  ردّ بهذا الأمر على أي رسالة (نص، صورة، فيديو) لإرسالها جماعيًا
 /send @username  مراسلة مستخدم معيّن (أو بمعرّفه الرقمي)
 /user اسم  البحث عن مستخدم بالاسم أو اليوزر
@@ -53,6 +54,9 @@ def on_media(ctx, msg: dict) -> bool:
     if re.fullmatch(r"wealth_bot_state.*\.json", (msg.get("document") or {}).get("file_name") or ""):
         ctx.send(restore_state(ctx.app.store, msg["document"]["file_id"]))
         return True
+    if re.fullmatch(r"quiz_bank.*\.json", (msg.get("document") or {}).get("file_name") or ""):
+        ctx.send(ctx.app.quiz.bank.add_file(msg["document"]["file_id"]))
+        return True
     for kind in MEDIA_KINDS:
         if kind in msg:
             obj = msg[kind][-1] if kind == "photo" else msg[kind]
@@ -83,6 +87,10 @@ def restore_state(store, file_id: str) -> str:
                             for i, (by, d, alive) in (data.get("invites") or {}).items()}
         clean["known"] = {str(int(i)): 1 for i in (data.get("known") or {})}
         clean["excluded"] = {str(int(i)): 1 for i in (data.get("excluded") or {})}
+        # الاختبارات تُؤخذ كما هي من نسختنا، ولا تمس أي قسم موجود منها
+        clean["quiz"] = {k: v for k, v in dict(data.get("quiz") or {}).items()
+                         if isinstance(v, {"list": dict, "tpl": dict, "lib": dict, "last": dict,
+                                           "used": list, "board": bool}.get(k, ()))}
         clean["links"] = {str(int(i)): str(v) for i, v in (data.get("links") or {}).items()}
     except (TelegramError, OSError, ValueError, TypeError, AttributeError, KeyError) as e:
         print("restore failed:", type(e).__name__, flush=True)
@@ -189,6 +197,8 @@ def on_command(ctx, cmd: str, arg: str, msg: dict):
         return Reply(stats_text(app))
     if cmd == "/top":
         return app.activity.menu()
+    if cmd == "/quiz":
+        return app.quiz.admin.menu()
     if cmd == "/groups":
         return app.groups.menu()
     if cmd == "/testalarm":

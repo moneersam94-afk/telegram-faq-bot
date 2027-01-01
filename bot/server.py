@@ -185,6 +185,7 @@ def main() -> None:
                                      "أعيد المحاولة كل 30 ثانية. تأكد أنني مشرف في قناة التخزين.")
         threading.Thread(target=STORE.run_saver, daemon=True).start()
         threading.Thread(target=APP.alarm.run_forever, daemon=True).start()
+        threading.Thread(target=APP.quiz.run_forever, daemon=True).start()
         signal.signal(signal.SIGTERM, _shutdown)
     server = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     threading.Thread(target=lambda: print(ensure_webhook(), flush=True), daemon=True).start()

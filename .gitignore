@@ -4,3 +4,5 @@ __pycache__/
 .vercel
 state.json
 state.tmp
+quiz_bank/
+quiz_bank*.json
